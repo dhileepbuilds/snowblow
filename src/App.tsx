@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Award, BatteryFull, CloudSnow, Search, SlidersHorizontal, Volume2, VolumeX, Wifi, Wind } from 'lucide-react';
+import { Award, BatteryFull, CloudSnow, Palette, Search, SlidersHorizontal, Volume2, VolumeX, Wifi, Wind } from 'lucide-react';
 import {
   FinderIcon,
   NotesIcon,
@@ -11,7 +11,14 @@ import {
 } from './components/MacIcons';
 import { NotesWindow, TerminalWindow } from './components/SecondaryWindow';
 import { SnowGiantGalleryModal } from './components/SnowGiantGalleryModal';
-import { DockBounds, DockSnowballEngine, ScreenGameSnapshot, WeatherMode } from './game/dockSnowballEngine';
+import {
+  DockBounds,
+  DockSnowballEngine,
+  ScreenGameSnapshot,
+  VEHICLE_SKINS,
+  VehicleSkinId,
+  WeatherMode,
+} from './game/dockSnowballEngine';
 import { snowballSound } from './game/sound';
 
 const WALLPAPER_URL = '/src/assets/images/macbook_default_wallpaper_1798531027020.jpg';
@@ -51,7 +58,7 @@ export default function App() {
   const [hoveredDockId, setHoveredDockId] = useState<string | null>(null);
   const [clockText, setClockText] = useState(() => formatMacClock(new Date()));
   const [wallpaperFailed, setWallpaperFailed] = useState(false);
-  const [dockRect, setDockRect] = useState<DockBounds>({ left: 460, right: 980, top: 822 });
+  const [dockRect, setDockRect] = useState<DockBounds>({ left: 0, right: 1440, top: 822 });
 
   const [snap, setSnap] = useState<ScreenGameSnapshot>({
     score: 0,
@@ -70,10 +77,12 @@ export default function App() {
     currentBuildSeconds: 0,
     dockSnowRemaining: 0.85,
     vehicleTask: 'scooping',
+    vehicleSkin: 'alpineRescue',
+    vehicleSkinName: 'Alpine Rescue',
     weatherMode: 'calm',
     windSpeed: 0,
     autoDrive: true,
-    lastEventText: 'Vehicle sweeps every flake on the Dock to build Snow Giants little by little',
+    lastEventText: 'Snow spans the full Dock edge · Vehicle scoops it into Snow Giants',
     giantHistory: [],
   });
 
@@ -89,16 +98,14 @@ export default function App() {
     setViewport({ width: w, height: h });
 
     if (!dockVisible) {
-      const dockW = Math.min(540, Math.max(300, w - 48));
-      const left = (w - dockW) / 2;
-      setDockRect({ left, right: left + dockW, top: h - 4 });
+      setDockRect({ left: 0, right: w, top: h - 4 });
       return;
     }
 
     const el = dockRef.current;
     if (el) {
       const r = el.getBoundingClientRect();
-      setDockRect({ left: r.left, right: r.right, top: r.top });
+      setDockRect({ left: 0, right: w, top: r.top });
     }
   }, [dockVisible]);
 
@@ -167,11 +174,9 @@ export default function App() {
       let liveDock: DockBounds;
       if (dockVisible && dockRef.current) {
         const r = dockRef.current.getBoundingClientRect();
-        liveDock = { left: r.left, right: r.right, top: r.top };
+        liveDock = { left: 0, right: w, top: r.top };
       } else {
-        const dw = Math.min(540, Math.max(300, w - 48));
-        const left = (w - dw) / 2;
-        liveDock = { left, right: left + dw, top: h - 4 };
+        liveDock = { left: 0, right: w, top: h - 4 };
       }
 
       engine.setLayout(w, h, MENU_BAR_HEIGHT, liveDock);
@@ -262,6 +267,11 @@ export default function App() {
             if (mode) syncWindAudio(mode);
           }
           break;
+        case 'v':
+        case 'V':
+          e.preventDefault();
+          engineRef.current?.cycleVehicleSkin();
+          break;
       }
     };
 
@@ -304,6 +314,11 @@ export default function App() {
     setGameEnabled(true);
     const next = engineRef.current?.cycleWeatherMode();
     if (next) syncWindAudio(next);
+  };
+
+  const handleSetVehicleSkin = (skinId: VehicleSkinId) => {
+    setGameEnabled(true);
+    engineRef.current?.setVehicleSkin(skinId);
   };
 
   const toggleMute = () => {
@@ -415,7 +430,7 @@ export default function App() {
               top: dockRect.top - 58,
             }}
           >
-            Dock top track · x={Math.round(dockRect.left)}..{Math.round(dockRect.right)} · y=
+            Dock top track · x=0..{Math.round(viewport.width)} · y=
             {Math.round(viewport.height - dockRect.top)}pt
           </div>
         </div>
@@ -530,6 +545,17 @@ export default function App() {
                     setOpenMenu(null);
                   }}
                 />
+                <div className="my-1 border-t border-white/10" />
+                {VEHICLE_SKINS.map((skin) => (
+                  <MenuItem
+                    key={skin.id}
+                    label={snap.vehicleSkin === skin.id ? `✓ Skin: ${skin.displayName}` : `Skin: ${skin.displayName}`}
+                    onClick={() => {
+                      handleSetVehicleSkin(skin.id);
+                      setOpenMenu(null);
+                    }}
+                  />
+                ))}
                 <div className="my-1 border-t border-white/10" />
                 <MenuItem
                   label={snap.autoDrive ? '✓ Auto-Scoop Vehicle' : 'Auto-Scoop Vehicle'}
@@ -698,6 +724,16 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => engineRef.current?.cycleVehicleSkin()}
+            title="Cycle vehicle skin (V)"
+            className="flex items-center gap-1.5 rounded-md bg-white/14 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/22 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Palette className="h-3.5 w-3.5" aria-hidden="true" />
+            {snap.vehicleSkinName}
+          </button>
+
+          <button
+            type="button"
             onClick={() => engineRef.current?.setAutoDrive(!snap.autoDrive)}
             className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               snap.autoDrive
@@ -727,7 +763,7 @@ export default function App() {
         </div>
 
         <p className="pl-1 text-[11px] text-white/78 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
-          {snap.lastEventText} · ←/→ drive vehicle · Click or drag to throw
+          {snap.lastEventText} · ←/→ drive · B blizzard · V skin · G gallery
         </p>
       </div>
 

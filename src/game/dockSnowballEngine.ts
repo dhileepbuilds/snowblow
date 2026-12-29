@@ -5,6 +5,56 @@
 export type TargetStyle = 'bullseye' | 'snowman' | 'pineOrnament';
 export type VehicleTask = 'scooping' | 'delivering' | 'depositing';
 export type WeatherMode = 'calm' | 'flurry' | 'blizzard';
+export type VehicleSkinId = 'alpineRescue' | 'arcticPatrol' | 'forestRanger' | 'midnightStealth';
+
+export interface VehicleSkin {
+  id: VehicleSkinId;
+  displayName: string;
+  bodyColor: string;
+  cabColor: string;
+  stripeColor: string;
+  windshieldColor: string;
+  beaconColor: string;
+}
+
+export const VEHICLE_SKINS: VehicleSkin[] = [
+  {
+    id: 'alpineRescue',
+    displayName: 'Alpine Rescue',
+    bodyColor: '#e05334',
+    cabColor: '#d14224',
+    stripeColor: 'rgba(255,255,255,0.92)',
+    windshieldColor: '#bae6fd',
+    beaconColor: '#f59e0b',
+  },
+  {
+    id: 'arcticPatrol',
+    displayName: 'Arctic Patrol',
+    bodyColor: '#298fdb',
+    cabColor: '#1c73bd',
+    stripeColor: '#d1f5ff',
+    windshieldColor: '#d9f7ff',
+    beaconColor: '#38bdf8',
+  },
+  {
+    id: 'forestRanger',
+    displayName: 'Forest Ranger',
+    bodyColor: '#298f61',
+    cabColor: '#1c704a',
+    stripeColor: '#fad657',
+    windshieldColor: '#ccf2e6',
+    beaconColor: '#facc15',
+  },
+  {
+    id: 'midnightStealth',
+    displayName: 'Midnight Stealth',
+    bodyColor: '#3d475c',
+    cabColor: '#293040',
+    stripeColor: '#61c2ff',
+    windshieldColor: '#8ac7f5',
+    beaconColor: '#f5943d',
+  },
+];
 
 export interface Point {
   x: number;
@@ -126,6 +176,8 @@ export interface ScreenGameSnapshot {
   currentBuildSeconds: number;
   dockSnowRemaining: number; // 0..1 relative fullness
   vehicleTask: VehicleTask;
+  vehicleSkin: VehicleSkinId;
+  vehicleSkinName: string;
   weatherMode: WeatherMode;
   windSpeed: number; // signed px/s gust strength for subtle HUD/debug
   autoDrive: boolean;
@@ -159,19 +211,20 @@ const GIANT_NAMES = [
   'Bramble Ice',
 ];
 const STORAGE_KEY = 'snowball_giant_gallery_v1';
+const SKIN_STORAGE_KEY = 'snowball_vehicle_skin_v1';
 
 export class DockSnowballEngine {
   static readonly gravity = 640;
   static readonly snowballRadius = 9.5;
-  static readonly maxLaunchSpeed = 1080;
+  static readonly maxLaunchSpeed = 1120;
   static readonly slingshotPowerScale = 4.9;
   static readonly bounceRestitution = 0.44;
   static readonly bounceFriction = 0.68;
   static readonly maxPackedSnowballs = 6;
-  static readonly driftBinsCount = 30;
-  static readonly maxDriftHeight = 20;
-  static readonly vehicleWidth = 84;
-  static readonly vehicleSpeed = 158;
+  static readonly driftBinsCount = 72;
+  static readonly maxDriftHeight = 22;
+  static readonly vehicleWidth = 88;
+  static readonly vehicleSpeed = 195;
 
   private width = 1440;
   private height = 900;
@@ -193,6 +246,7 @@ export class DockSnowballEngine {
   private vehicleFacing: 1 | -1 = 1;
   private wheelAngle = 0;
   private vehicleTask: VehicleTask = 'scooping';
+  private vehicleSkin: VehicleSkinId = 'alpineRescue';
   private carrySnow = 0; // 0..1 small load of snow carried in front scoop
   private depositCooldown = 0;
   private scoopProgress = 0.35; // secondary ammo press toward throwable snowball
@@ -289,8 +343,36 @@ export class DockSnowballEngine {
     return next;
   }
 
+  get activeVehicleSkin(): VehicleSkin {
+    return VEHICLE_SKINS.find((s) => s.id === this.vehicleSkin) ?? VEHICLE_SKINS[0];
+  }
+
+  setVehicleSkin(skinId: VehicleSkinId) {
+    this.vehicleSkin = skinId;
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(SKIN_STORAGE_KEY, skinId);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    this.lastEventText = `Vehicle skin: ${this.activeVehicleSkin.displayName}`;
+    this.emitSnapshot();
+  }
+
+  cycleVehicleSkin(): VehicleSkinId {
+    const idx = VEHICLE_SKINS.findIndex((s) => s.id === this.vehicleSkin);
+    const next = VEHICLE_SKINS[(idx + 1) % VEHICLE_SKINS.length];
+    this.setVehicleSkin(next.id);
+    return next.id;
+  }
+
   private loadHistory() {
     try {
+      const savedSkin = typeof window !== 'undefined' ? window.localStorage.getItem(SKIN_STORAGE_KEY) : null;
+      if (savedSkin && VEHICLE_SKINS.some((s) => s.id === savedSkin)) {
+        this.vehicleSkin = savedSkin as VehicleSkinId;
+      }
       const raw = typeof window !== 'undefined' ? window.localStorage.getItem(STORAGE_KEY) : null;
       if (!raw) return;
       const parsed = JSON.parse(raw);
@@ -372,9 +454,9 @@ export class DockSnowballEngine {
     );
   }
 
-  /// Build pad on the right side of the Dock top edge where the Snow Giant grows little by little
+  /// Build pad on the right side of the full-width Dock top edge where the Snow Giant grows little by little
   get giantBuildX(): number {
-    return Math.max(this.dockBounds.left + 90, this.dockBounds.right - 36);
+    return Math.max(140, this.width - 110);
   }
 
   get launcherOrigin(): Point {
@@ -409,19 +491,18 @@ export class DockSnowballEngine {
   }
 
   dropSnowBurst() {
-    const dockW = Math.max(120, this.dockBounds.right - this.dockBounds.left);
-    for (let i = 0; i < 48; i++) {
+    for (let i = 0; i < 72; i++) {
       this.flakes.push({
-        x: this.dockBounds.left + Math.random() * dockW,
-        y: this.menuBarHeight + Math.random() * 140,
-        vx: -16 + Math.random() * 32,
-        vy: 74 + Math.random() * 68,
-        radius: 2 + Math.random() * 2.5,
+        x: Math.random() * this.width,
+        y: this.menuBarHeight + Math.random() * 160,
+        vx: -18 + Math.random() * 36,
+        vy: 78 + Math.random() * 72,
+        radius: 2 + Math.random() * 2.6,
         opacity: 0.7 + Math.random() * 0.25,
-        snowAmount: 2.9,
+        snowAmount: 3.1,
       });
     }
-    this.lastEventText = 'Fresh snowfall landing on the Dock for the Snow Giant!';
+    this.lastEventText = 'Fresh snowfall sweeping across the entire Dock!';
     this.emitSnapshot();
   }
 
@@ -601,29 +682,24 @@ export class DockSnowballEngine {
     const count = DockSnowballEngine.driftBinsCount;
     this.driftBins = Array.from({ length: count }, (_, i) => {
       if (!seeded) return 0;
-      // Leave room on the far right pad where the Snow Giant stands
-      if (i > count - 4) return 3;
-      const wave = Math.sin((i / count) * Math.PI * 2.8) * 3.8;
-      return Math.max(5.5, Math.min(16, 11 + wave));
+      if (i > count - 6) return 3.5;
+      const wave = Math.sin((i / count) * Math.PI * 5.0) * 4.0;
+      return Math.max(6, Math.min(17, 11.5 + wave));
     });
   }
 
   private seedFlakes(count: number) {
     for (let i = 0; i < count; i++) {
-      const overDock = Math.random() < 0.7;
-      const dockW = Math.max(120, this.dockBounds.right - this.dockBounds.left);
-      const x = overDock
-        ? this.dockBounds.left + Math.random() * dockW
-        : Math.random() * this.width;
+      const x = Math.random() * this.width;
       const y = count > 5 ? Math.random() * this.dockBounds.top : this.menuBarHeight - 8;
       this.flakes.push({
         x,
         y,
         vx: -12 + Math.random() * 24,
-        vy: 38 + Math.random() * 48,
-        radius: 1.5 + Math.random() * 2.4,
-        opacity: 0.35 + Math.random() * 0.48,
-        snowAmount: 1.75,
+        vy: 38 + Math.random() * 50,
+        radius: 1.5 + Math.random() * 2.5,
+        opacity: 0.35 + Math.random() * 0.5,
+        snowAmount: 1.85,
       });
     }
   }
@@ -973,15 +1049,15 @@ export class DockSnowballEngine {
     let bestScore = -999;
     let bestX: number | null = null;
 
-    // Scan across the Dock bins (excluding the giant's build pad on far right)
-    const limit = Math.max(1, this.driftBins.length - 3);
+    // Scan across the full-width Dock bins (excluding the giant's build pad on far right)
+    const limit = Math.max(1, this.driftBins.length - 6);
     for (let i = 0; i < limit; i++) {
       const h = this.driftBins[i];
       if (h < 0.35) continue;
       const binX = this.dockBounds.left + ((i + 0.5) / this.driftBins.length) * dockW;
       const clampedX = Math.min(Math.max(binX, this.vehicleMinX), maxX);
       const dist = Math.abs(clampedX - this.vehicleX);
-      const score = h * 1.2 - dist * 0.015;
+      const score = h * 1.2 - dist * 0.012;
       if (score > bestScore) {
         bestScore = score;
         bestX = clampedX;
@@ -1089,13 +1165,13 @@ export class DockSnowballEngine {
     this.bestStreak = Math.max(this.bestStreak, this.streak);
     this.spawnSplat({ x: t.x, y: t.y }, 24, true);
 
-    // Reward target hits with bonus snow dropping onto the Dock for the Snow Giant!
-    for (let i = 0; i < 6; i++) {
+    // Reward target hits with bonus snow dropping across the full Dock for the Snow Giant!
+    for (let i = 0; i < 8; i++) {
       this.flakes.push({
-        x: this.dockBounds.left + Math.random() * Math.max(120, this.dockBounds.right - this.dockBounds.left),
+        x: Math.random() * this.width,
         y: this.menuBarHeight + 10 + Math.random() * 80,
         vx: -14 + Math.random() * 28,
-        vy: 90 + Math.random() * 45,
+        vy: 95 + Math.random() * 45,
         radius: 2.8,
         opacity: 0.9,
         snowAmount: 3.0,
@@ -1262,6 +1338,8 @@ export class DockSnowballEngine {
       currentBuildSeconds: Math.round(this.currentBuildSeconds),
       dockSnowRemaining: this.dockSnowRemaining,
       vehicleTask: this.vehicleTask,
+      vehicleSkin: this.vehicleSkin,
+      vehicleSkinName: this.activeVehicleSkin.displayName,
       weatherMode: this.weatherMode,
       windSpeed: Math.round(this.currentWind),
       autoDrive: this.autoDrive,
@@ -1387,15 +1465,16 @@ export class DockSnowballEngine {
 
   private drawCompletedGiants(ctx: CanvasRenderingContext2D) {
     for (const g of this.completedGiants) {
-      const offset = 56 + g.slotIndex * 76;
-      const gx = g.side === 'left' ? this.dockBounds.left - offset : this.dockBounds.right + offset;
+      const gx = g.side === 'left'
+        ? 58 + g.slotIndex * 78
+        : this.width - 210 - g.slotIndex * 78;
       if (gx < 36 || gx > this.width - 36) continue;
       const hopOffset = Math.sin(g.hopProgress * Math.PI) * 18;
       const swayAmp = this.weatherMode === 'blizzard' ? 0.055 : this.weatherMode === 'flurry' ? 0.032 : 0.02;
       const sway = Math.sin(g.swayPhase) * swayAmp + Math.max(0, this.currentWind / 3200);
 
       ctx.save();
-      ctx.translate(gx, this.height - 6 - hopOffset);
+      ctx.translate(gx, this.dockBounds.top - hopOffset);
       ctx.rotate(sway);
       ctx.scale(g.scale, g.scale);
       this.drawSnowGiantFigure(ctx, 1.0, g.hatColor, g.scarfColor, 1.0);
@@ -1631,6 +1710,7 @@ export class DockSnowballEngine {
       this.drawShadedSnowball(ctx, 37, -10 - moundR * 0.45, moundR);
     }
 
+    const skin = this.activeVehicleSkin;
     // Front curved snowplow scoop
     ctx.beginPath();
     ctx.moveTo(32, -14);
@@ -1643,7 +1723,7 @@ export class DockSnowballEngine {
     ctx.strokeStyle = '#64748b';
     ctx.lineWidth = 1.2;
     ctx.stroke();
-    ctx.fillStyle = '#f59e0b';
+    ctx.fillStyle = skin.beaconColor;
     ctx.fillRect(43, -5, 4, 3);
 
     // Rear flatbed carrying throwable snowballs
@@ -1664,8 +1744,8 @@ export class DockSnowballEngine {
       this.drawShadedSnowball(ctx, positions[i].bx, positions[i].by, 5.5);
     }
 
-    // Alpine Snowcat main chassis
-    ctx.fillStyle = '#e05334';
+    // Alpine Snowcat main chassis using active VehicleSkin
+    ctx.fillStyle = skin.bodyColor;
     ctx.beginPath();
     ctx.roundRect(-34, -18, 67, 11, 3);
     ctx.fill();
@@ -1678,11 +1758,11 @@ export class DockSnowballEngine {
     ctx.lineTo(31, -24);
     ctx.lineTo(31, -18);
     ctx.closePath();
-    ctx.fillStyle = '#d94826';
+    ctx.fillStyle = skin.cabColor;
     ctx.fill();
 
-    ctx.fillStyle = 'rgba(255,255,255,0.9)';
-    ctx.fillRect(0, -20, 31, 2.2);
+    ctx.fillStyle = skin.stripeColor;
+    ctx.fillRect(0, -20, 31, 2.3);
 
     ctx.beginPath();
     ctx.moveTo(14, -32);
@@ -1690,7 +1770,7 @@ export class DockSnowballEngine {
     ctx.lineTo(28, -24);
     ctx.lineTo(14, -24);
     ctx.closePath();
-    ctx.fillStyle = '#bae6fd';
+    ctx.fillStyle = skin.windshieldColor;
     ctx.fill();
 
     // Built-in side scoop carry bar (shows the little snow load going to the Snow Giant!)
@@ -1711,10 +1791,10 @@ export class DockSnowballEngine {
     ctx.fillStyle = '#fef08a';
     ctx.fill();
 
-    // Top launcher ring
+    // Top launcher ring & beacon
     ctx.fillStyle = '#1e293b';
     ctx.fillRect(4, -39, 10, 4);
-    ctx.fillStyle = '#f59e0b';
+    ctx.fillStyle = skin.beaconColor;
     ctx.beginPath();
     ctx.arc(9, -40, 2.6, 0, Math.PI * 2);
     ctx.fill();

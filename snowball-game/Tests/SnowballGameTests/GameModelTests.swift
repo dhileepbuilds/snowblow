@@ -4,6 +4,34 @@ import XCTest
 
 final class GameModelTests: XCTestCase {
     @MainActor
+    func testSnowExtendsAcrossFullScreenWidth() {
+        let model = GameModel(autoStartTimer: false)
+        model.updateCanvasSize(CGSize(width: 1512, height: 900))
+        XCTAssertEqual(model.dockLeft, 0)
+        XCTAssertEqual(model.dockRight, 1512)
+        XCTAssertEqual(model.dockSpanWidth, 1512)
+    }
+
+    @MainActor
+    func testVehicleSkinCyclesAndSaves() {
+        let model = GameModel(autoStartTimer: false)
+        let first = model.vehicleSkin
+        model.cycleVehicleSkin()
+        XCTAssertNotEqual(model.vehicleSkin, first)
+    }
+
+    @MainActor
+    func testOverlayLayerAndClickThroughToggle() {
+        let model = GameModel(autoStartTimer: false)
+        let initialLayer = model.overlayLayerMode
+        model.toggleOverlayLayerMode()
+        XCTAssertNotEqual(model.overlayLayerMode, initialLayer)
+        XCTAssertFalse(model.clickThrough)
+        model.toggleClickThrough()
+        XCTAssertTrue(model.clickThrough)
+    }
+
+    @MainActor
     func testVehicleScoopsAndBuildsSnowGiantIncrementally() {
         let model = GameModel(autoStartTimer: false)
         model.updateCanvasSize(CGSize(width: 1280, height: 720))
@@ -15,7 +43,7 @@ final class GameModelTests: XCTestCase {
 
         XCTAssertTrue(
             model.giantProgress > initialProgress || model.giantsBuilt > 0,
-            "Vehicle should collect Dock snow and deliver little quantities to grow the Snow Giant."
+            "Vehicle should collect snow across the Dock and deliver little loads to grow the Snow Giant."
         )
     }
 
