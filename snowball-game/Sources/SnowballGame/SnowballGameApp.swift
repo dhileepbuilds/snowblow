@@ -6,23 +6,25 @@ struct SnowballGameApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        Settings {
-            EmptyView()
-        }
-        .commands {
-            CommandMenu("Game") {
-                SnowballMenuActions(model: appDelegate.gameModel)
-            }
-        }
-
-        MenuBarExtra("Snowball Game", systemImage: "snowflake") {
+        MenuBarExtra {
             SnowballMenuActions(model: appDelegate.gameModel)
             Divider()
             Button("Quit Snowball Game") {
                 NSApp.terminate(nil)
             }
             .keyboardShortcut("q", modifiers: [.command])
+        } label: {
+            SnowballMenuBarLabel(model: appDelegate.gameModel)
         }
+    }
+}
+
+private struct SnowballMenuBarLabel: View {
+    @ObservedObject var model: GameModel
+
+    var body: some View {
+        Image(systemName: model.isPaused ? "pause.circle" : "snowflake")
+            .accessibilityLabel(model.isPaused ? "Snowball Game (Paused)" : "Snowball Game")
     }
 }
 
@@ -30,6 +32,13 @@ private struct SnowballMenuActions: View {
     @ObservedObject var model: GameModel
 
     var body: some View {
+        Button(model.isPaused ? "Resume Snowball Game" : "Pause Snowball Game") {
+            model.togglePaused()
+        }
+        .keyboardShortcut("p", modifiers: [.command, .shift])
+
+        Divider()
+
         Button(model.overlayLayerMode == .desktopScreen ? "Switch to Above Apps" : "Pin to Desktop Screen") {
             model.toggleOverlayLayerMode()
         }
@@ -48,6 +57,7 @@ private struct SnowballMenuActions: View {
         .keyboardShortcut("g", modifiers: [.command])
 
         Button(model.weatherMode == .blizzard ? "Calm Snowfall" : "Toggle Blizzard") {
+            if model.isPaused { model.setPaused(false) }
             model.toggleBlizzard()
         }
         .keyboardShortcut("b", modifiers: [.command])
@@ -61,6 +71,7 @@ private struct SnowballMenuActions: View {
         }
 
         Button("Add Snow Burst") {
+            if model.isPaused { model.setPaused(false) }
             model.dropSnowBurst()
         }
         .keyboardShortcut("s", modifiers: [.command, .shift])
@@ -72,6 +83,7 @@ private struct SnowballMenuActions: View {
         Divider()
 
         Button("Reset Score & Snow") {
+            if model.isPaused { model.setPaused(false) }
             model.resetGame()
         }
         .keyboardShortcut("r", modifiers: [.command])
@@ -84,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var windowController: FloatingWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.regular)
+        NSApp.setActivationPolicy(.accessory)
         let controller = FloatingWindowController(gameModel: gameModel)
         self.windowController = controller
         controller.showAndFocus()

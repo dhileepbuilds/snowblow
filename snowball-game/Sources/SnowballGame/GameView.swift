@@ -34,6 +34,7 @@ struct GameView: View {
                     drawDeliveryClods(in: &context)
                     drawProjectiles(in: &context)
                     drawParticles(in: &context)
+                    drawMuzzleFlashes(in: &context)
                     drawPopups(in: &context)
                 }
                 .contentShape(Rectangle())
@@ -103,6 +104,15 @@ struct GameView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
 
+                    Button {
+                        model.setPaused(true)
+                    } label: {
+                        Label("Pause", systemImage: "pause.fill")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Pause and hide overlay (resume from the menu bar icon)")
+
                     Button("Reset") { model.resetGame() }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
@@ -112,7 +122,7 @@ struct GameView: View {
                 .background(Color(red: 0.06, green: 0.1, blue: 0.18).opacity(0.66))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
 
-                Text("\(model.lastEventText) • ←/→ drive • B blizzard • V skin • G gallery • L layer • P click-through")
+                Text("\(model.lastEventText) • ←/→ drive • B blizzard • V skin • G gallery • L layer • P click-through • ⌘⇧P pause")
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.86))
                     .shadow(color: .black.opacity(0.75), radius: 2, y: 1)
@@ -338,6 +348,8 @@ struct GameView: View {
 
     private func drawVehicle(in context: inout GraphicsContext) {
         let skin = model.vehicleSkin
+        let bounceY = model.vehicleBounce * 3.0
+
         context.drawLayer { layer in
             layer.translateBy(x: model.vehicleX, y: model.dockTopY)
 
@@ -346,87 +358,93 @@ struct GameView: View {
 
             layer.scaleBy(x: model.vehicleFacing, y: 1)
 
-            // Headlight cone
-            var beam = Path()
-            beam.move(to: CGPoint(x: 32, y: -21))
-            beam.addLine(to: CGPoint(x: 122, y: -28))
-            beam.addLine(to: CGPoint(x: 122, y: 2))
-            beam.addLine(to: CGPoint(x: 32, y: -13))
-            beam.closeSubpath()
-            layer.fill(
-                beam,
-                with: .linearGradient(
-                    Gradient(colors: [Color(red: 1.0, green: 0.94, blue: 0.72).opacity(0.34), .clear]),
-                    startPoint: CGPoint(x: 34, y: -18),
-                    endPoint: CGPoint(x: 122, y: -6)
+            // Body/cab layer reacts with subtle suspension squash when shooting
+            layer.drawLayer { body in
+                body.translateBy(x: 0, y: bounceY)
+
+                // Headlight cone
+                var beam = Path()
+                beam.move(to: CGPoint(x: 32, y: -21))
+                beam.addLine(to: CGPoint(x: 122, y: -28))
+                beam.addLine(to: CGPoint(x: 122, y: 2))
+                beam.addLine(to: CGPoint(x: 32, y: -13))
+                beam.closeSubpath()
+                body.fill(
+                    beam,
+                    with: .linearGradient(
+                        Gradient(colors: [Color(red: 1.0, green: 0.94, blue: 0.72).opacity(0.34), .clear]),
+                        startPoint: CGPoint(x: 34, y: -18),
+                        endPoint: CGPoint(x: 122, y: -6)
+                    )
                 )
-            )
 
-            // Carried little snow load sitting inside the front scoop
-            if model.carrySnow > 0.04 {
-                let moundR = 4 + min(1, model.carrySnow) * 8.5
-                drawShadedBall(in: &layer, center: CGPoint(x: 37, y: -10 - moundR * 0.45), radius: moundR)
+                // Carried little snow load sitting inside the front scoop
+                if model.carrySnow > 0.04 {
+                    let moundR = 4 + min(1, model.carrySnow) * 8.5
+                    drawShadedBall(in: &body, center: CGPoint(x: 37, y: -10 - moundR * 0.45), radius: moundR)
+                }
+
+                // Curved steel snowplow scoop + safety tip
+                var plow = Path()
+                plow.move(to: CGPoint(x: 32, y: -14))
+                plow.addLine(to: CGPoint(x: 44, y: -2))
+                plow.addQuadCurve(to: CGPoint(x: 47, y: -8), control: CGPoint(x: 49, y: -1))
+                plow.addQuadCurve(to: CGPoint(x: 36, y: -22), control: CGPoint(x: 44, y: -18))
+                plow.closeSubpath()
+                body.fill(plow, with: .color(Color(white: 0.82)))
+                body.stroke(plow, with: .color(Color(red: 0.39, green: 0.45, blue: 0.55)), lineWidth: 1.2)
+                body.fill(Path(CGRect(x: 43, y: -5, width: 4, height: 3)), with: .color(skin.beaconColor))
+
+                // Rear flatbed
+                body.fill(Path(roundedRect: CGRect(x: -36, y: -18, width: 38, height: 6), cornerRadius: 2), with: .color(Color(red: 0.20, green: 0.25, blue: 0.33)))
+
+                // Stacked throwable snowballs pyramid on rear bed
+                let stack: [CGPoint] = [
+                    CGPoint(x: -26, y: -22), CGPoint(x: -14, y: -22), CGPoint(x: -2, y: -22),
+                    CGPoint(x: -20, y: -31), CGPoint(x: -8, y: -31), CGPoint(x: -14, y: -40)
+                ]
+                for bp in stack.prefix(model.packedSnowballs) {
+                    drawShadedBall(in: &body, center: bp, radius: 5.5)
+                }
+
+                // Chassis & cab using active VehicleSkin colors
+                body.fill(Path(roundedRect: CGRect(x: -34, y: -18, width: 67, height: 11), cornerRadius: 3), with: .color(skin.bodyColor))
+                var cab = Path()
+                cab.move(to: CGPoint(x: 0, y: -18))
+                cab.addLine(to: CGPoint(x: 0, y: -35))
+                cab.addLine(to: CGPoint(x: 20, y: -35))
+                cab.addLine(to: CGPoint(x: 31, y: -24))
+                cab.addLine(to: CGPoint(x: 31, y: -18))
+                cab.closeSubpath()
+                body.fill(cab, with: .color(skin.cabColor))
+
+                // Accent stripe
+                body.fill(Path(CGRect(x: 0, y: -20, width: 31, height: 2.3)), with: .color(skin.stripeColor))
+
+                // Tinted windshield
+                var glass = Path()
+                glass.move(to: CGPoint(x: 14, y: -32))
+                glass.addLine(to: CGPoint(x: 19, y: -32))
+                glass.addLine(to: CGPoint(x: 28, y: -24))
+                glass.addLine(to: CGPoint(x: 14, y: -24))
+                glass.closeSubpath()
+                body.fill(glass, with: .color(skin.windshieldColor))
+
+                // Side scoop fill progress meter
+                body.fill(Path(roundedRect: CGRect(x: -24, y: -15, width: 22, height: 5), cornerRadius: 2), with: .color(Color(red: 0.12, green: 0.16, blue: 0.23)))
+                let fill = min(1, model.carrySnow / 0.48)
+                if fill > 0.03 {
+                    body.fill(Path(roundedRect: CGRect(x: -23, y: -14, width: max(2, 20 * fill), height: 3), cornerRadius: 1.5), with: .color(.white))
+                }
+
+                // Headlight
+                drawCircle(in: &body, center: CGPoint(x: 31, y: -19), radius: 2.4, color: Color(red: 1.0, green: 0.94, blue: 0.54))
+
+                // Roof turret pedestal mount
+                body.fill(Path(roundedRect: CGRect(x: 3, y: -39, width: 14, height: 5), cornerRadius: 2), with: .color(Color(red: 0.12, green: 0.16, blue: 0.23)))
             }
 
-            // Curved steel snowplow scoop + safety tip
-            var plow = Path()
-            plow.move(to: CGPoint(x: 32, y: -14))
-            plow.addLine(to: CGPoint(x: 44, y: -2))
-            plow.addQuadCurve(to: CGPoint(x: 47, y: -8), control: CGPoint(x: 49, y: -1))
-            plow.addQuadCurve(to: CGPoint(x: 36, y: -22), control: CGPoint(x: 44, y: -18))
-            plow.closeSubpath()
-            layer.fill(plow, with: .color(Color(white: 0.82)))
-            layer.stroke(plow, with: .color(Color(red: 0.39, green: 0.45, blue: 0.55)), lineWidth: 1.2)
-            layer.fill(Path(CGRect(x: 43, y: -5, width: 4, height: 3)), with: .color(skin.beaconColor))
-
-            // Rear flatbed
-            layer.fill(Path(roundedRect: CGRect(x: -36, y: -18, width: 38, height: 6), cornerRadius: 2), with: .color(Color(red: 0.20, green: 0.25, blue: 0.33)))
-
-            // Stacked throwable snowballs pyramid on rear bed
-            let stack: [CGPoint] = [
-                CGPoint(x: -26, y: -22), CGPoint(x: -14, y: -22), CGPoint(x: -2, y: -22),
-                CGPoint(x: -20, y: -31), CGPoint(x: -8, y: -31), CGPoint(x: -14, y: -40)
-            ]
-            for bp in stack.prefix(model.packedSnowballs) {
-                drawShadedBall(in: &layer, center: bp, radius: 5.5)
-            }
-
-            // Chassis & cab using active VehicleSkin colors
-            layer.fill(Path(roundedRect: CGRect(x: -34, y: -18, width: 67, height: 11), cornerRadius: 3), with: .color(skin.bodyColor))
-            var cab = Path()
-            cab.move(to: CGPoint(x: 0, y: -18))
-            cab.addLine(to: CGPoint(x: 0, y: -35))
-            cab.addLine(to: CGPoint(x: 20, y: -35))
-            cab.addLine(to: CGPoint(x: 31, y: -24))
-            cab.addLine(to: CGPoint(x: 31, y: -18))
-            cab.closeSubpath()
-            layer.fill(cab, with: .color(skin.cabColor))
-
-            // Accent stripe
-            layer.fill(Path(CGRect(x: 0, y: -20, width: 31, height: 2.3)), with: .color(skin.stripeColor))
-
-            // Tinted windshield
-            var glass = Path()
-            glass.move(to: CGPoint(x: 14, y: -32))
-            glass.addLine(to: CGPoint(x: 19, y: -32))
-            glass.addLine(to: CGPoint(x: 28, y: -24))
-            glass.addLine(to: CGPoint(x: 14, y: -24))
-            glass.closeSubpath()
-            layer.fill(glass, with: .color(skin.windshieldColor))
-
-            // Side scoop fill progress meter
-            layer.fill(Path(roundedRect: CGRect(x: -24, y: -15, width: 22, height: 5), cornerRadius: 2), with: .color(Color(red: 0.12, green: 0.16, blue: 0.23)))
-            let fill = min(1, model.carrySnow / 0.48)
-            if fill > 0.03 {
-                layer.fill(Path(roundedRect: CGRect(x: -23, y: -14, width: max(2, 20 * fill), height: 3), cornerRadius: 1.5), with: .color(.white))
-            }
-
-            // Headlight & roof launcher beacon
-            drawCircle(in: &layer, center: CGPoint(x: 31, y: -19), radius: 2.4, color: Color(red: 1.0, green: 0.94, blue: 0.54))
-            layer.fill(Path(CGRect(x: 4, y: -39, width: 10, height: 4)), with: .color(Color(red: 0.12, green: 0.16, blue: 0.23)))
-            drawCircle(in: &layer, center: CGPoint(x: 9, y: -40), radius: 2.6, color: skin.beaconColor)
-
-            // Rubber caterpillar tread track
+            // Rubber caterpillar tread track (stays firmly planted on the Dock edge)
             let tread = Path(roundedRect: CGRect(x: -36, y: -11, width: 68, height: 12), cornerRadius: 6)
             layer.fill(tread, with: .color(Color(white: 0.09)))
             layer.stroke(tread, with: .color(Color(white: 0.25)), lineWidth: 1.4)
@@ -445,12 +463,53 @@ struct GameView: View {
                 }
             }
         }
+
+        // Rotating roof-mounted snow cannon turret drawn in unflipped world coordinates for 360° alignment
+        let pivot = model.turretPivot
+        let recoil = model.turretRecoil * 7.0
+        let barrelLen = GameModel.turretBarrelLength
+        context.drawLayer { turret in
+            turret.translateBy(x: pivot.x, y: pivot.y)
+            turret.rotate(by: .radians(Double(model.effectiveAimAngle)))
+
+            // Main barrel housing with recoil slide
+            let barrelRect = CGRect(x: -5 - recoil, y: -4.2, width: barrelLen + 4, height: 8.4)
+            let barrelPath = Path(roundedRect: barrelRect, cornerRadius: 2.2)
+            turret.fill(
+                barrelPath,
+                with: .linearGradient(
+                    Gradient(colors: [Color(white: 0.42), Color(white: 0.72), Color(white: 0.28)]),
+                    startPoint: CGPoint(x: 0, y: -4.5),
+                    endPoint: CGPoint(x: 0, y: 4.5)
+                )
+            )
+            turret.stroke(barrelPath, with: .color(Color(white: 0.14)), lineWidth: 1.0)
+
+            // Skin accent collar band near muzzle
+            turret.fill(Path(CGRect(x: barrelLen - 9 - recoil, y: -4.6, width: 3.6, height: 9.2)), with: .color(skin.beaconColor))
+
+            // Flared muzzle lip
+            let lipRect = CGRect(x: barrelLen - 3 - recoil, y: -5.6, width: 4.4, height: 11.2)
+            turret.fill(Path(roundedRect: lipRect, cornerRadius: 1.4), with: .color(Color(red: 0.14, green: 0.18, blue: 0.24)))
+            turret.stroke(Path(roundedRect: lipRect, cornerRadius: 1.4), with: .color(Color(white: 0.72).opacity(0.65)), lineWidth: 0.8)
+
+            // Pivot hinge cap
+            drawCircle(in: &turret, center: .zero, radius: 5.5, color: Color(red: 0.14, green: 0.18, blue: 0.24))
+            drawCircle(in: &turret, center: .zero, radius: 3.2, color: skin.beaconColor)
+            drawCircle(in: &turret, center: CGPoint(x: -1, y: -1), radius: 1.1, color: .white.opacity(0.65))
+        }
     }
 
     // MARK: - Aim, Targets, Projectiles
 
     private func drawAimPreview(in context: inout GraphicsContext) {
         let pts = model.predictedTrajectoryPoints()
+        if !pts.isEmpty {
+            let muzzle = model.launcherOrigin
+            drawCircle(in: &context, center: muzzle, radius: 6.5, color: Color(red: 0.68, green: 0.92, blue: 1.0).opacity(model.isDragging ? 0.35 : 0.22))
+            drawCircle(in: &context, center: muzzle, radius: 2.6, color: .white.opacity(model.isDragging ? 0.95 : 0.7))
+        }
+
         for (i, pt) in pts.enumerated() {
             let fade = 1.0 - Double(i) / Double(max(pts.count, 1))
             let r: CGFloat = 1.9 + CGFloat(fade) * 2.2
@@ -527,6 +586,62 @@ struct GameView: View {
     private func drawParticles(in context: inout GraphicsContext) {
         for p in model.particles {
             drawCircle(in: &context, center: p.position, radius: p.radius, color: p.isAccent ? Color(red: 1.0, green: 0.83, blue: 0.32).opacity(p.alpha) : .white.opacity(p.alpha))
+        }
+    }
+
+    private func drawMuzzleFlashes(in context: inout GraphicsContext) {
+        for flash in model.muzzleFlashes {
+            let progress = flash.life / flash.maxLife
+            let fade = max(0, 1 - progress)
+
+            // Expanding icy shockwave ring drifting forward along the barrel axis
+            let ringDist = CGFloat(progress) * 20
+            let ringRadius: CGFloat = 5 + CGFloat(progress) * 22
+            let ringCenter = CGPoint(
+                x: flash.position.x + cos(flash.angle) * ringDist,
+                y: flash.position.y + sin(flash.angle) * ringDist
+            )
+            let ringRect = CGRect(
+                x: ringCenter.x - ringRadius,
+                y: ringCenter.y - ringRadius,
+                width: ringRadius * 2,
+                height: ringRadius * 2
+            )
+            context.stroke(
+                Path(ellipseIn: ringRect),
+                with: .color(Color(red: 0.72, green: 0.94, blue: 1.0).opacity(fade * 0.85)),
+                lineWidth: max(0.8, 3.2 * CGFloat(fade))
+            )
+
+            // Bright directional muzzle flare cone during the first ~45% of flash lifetime
+            if progress < 0.45 {
+                let flareFade = 1 - progress / 0.45
+                context.drawLayer { layer in
+                    layer.translateBy(x: flash.position.x, y: flash.position.y)
+                    layer.rotate(by: .radians(Double(flash.angle)))
+
+                    var cone = Path()
+                    cone.move(to: .zero)
+                    cone.addLine(to: CGPoint(x: 24 * flareFade + 8, y: -(9 * flareFade + 4)))
+                    cone.addLine(to: CGPoint(x: 16 * flareFade + 6, y: 0))
+                    cone.addLine(to: CGPoint(x: 24 * flareFade + 8, y: 9 * flareFade + 4))
+                    cone.closeSubpath()
+                    layer.fill(
+                        cone,
+                        with: .linearGradient(
+                            Gradient(colors: [
+                                .white.opacity(flareFade * 0.95),
+                                Color(red: 1.0, green: 0.88, blue: 0.56).opacity(flareFade * 0.72),
+                                .clear
+                            ]),
+                            startPoint: .zero,
+                            endPoint: CGPoint(x: 28, y: 0)
+                        )
+                    )
+
+                    drawCircle(in: &layer, center: .zero, radius: CGFloat(7 * flareFade + 3), color: .white.opacity(flareFade * 0.92))
+                }
+            }
         }
     }
 

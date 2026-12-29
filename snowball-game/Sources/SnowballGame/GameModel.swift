@@ -162,6 +162,14 @@ struct SnowParticle: Identifiable {
     var isAccent: Bool
 }
 
+struct MuzzleFlash: Identifiable {
+    let id = UUID()
+    var position: CGPoint
+    var angle: CGFloat
+    var life: Double = 0
+    let maxLife: Double = 0.26
+}
+
 struct FloatingScorePopup: Identifiable {
     let id = UUID()
     var position: CGPoint
@@ -211,6 +219,7 @@ final class GameModel: ObservableObject {
     static let maxDriftHeight: CGFloat = 22.0
     static let vehicleWidth: CGFloat = 88.0
     static let vehicleSpeed: CGFloat = 175.0
+    static let turretBarrelLength: CGFloat = 22.0
 
     private static let galleryDefaultsKey = "snowball_giant_gallery_v1"
     private static let skinDefaultsKey = "snowball_vehicle_skin_v1"
@@ -232,6 +241,7 @@ final class GameModel: ObservableObject {
     @Published var vehicleSkin: VehicleSkin = .alpineRescue
     @Published var overlayLayerMode: OverlayLayerMode = .desktopScreen
     @Published var clickThrough: Bool = false
+    @Published var isPaused: Bool = false
     @Published var carrySnow: CGFloat = 0
     @Published var scoopProgress: CGFloat = 0.35
     @Published var packedSnowballs: Int = 3
@@ -254,8 +264,12 @@ final class GameModel: ObservableObject {
     @Published var projectiles: [SnowballProjectile] = []
     @Published var targets: [TargetEntity] = []
     @Published var particles: [SnowParticle] = []
+    @Published var muzzleFlashes: [MuzzleFlash] = []
     @Published var popups: [FloatingScorePopup] = []
     @Published var flakes: [FallingFlake] = []
+    @Published var turretRecoil: CGFloat = 0
+    @Published var vehicleBounce: CGFloat = 0
+    @Published var lastAimAngle: CGFloat? = nil
 
     @Published var isDragging: Bool = false
     @Published var dragStart: CGPoint = .zero
@@ -275,6 +289,7 @@ final class GameModel: ObservableObject {
     private var moveInput: CGFloat = 0
     private var depositCooldown: TimeInterval = 0
     private var windPhase: CGFloat = 0
+    private let autoStartTimer: Bool
     private var timer: Timer?
     private var lastTick: TimeInterval = 0
 
@@ -294,9 +309,35 @@ final class GameModel: ObservableObject {
 
     var vehicleMinX: CGFloat { dockLeft + Self.vehicleWidth / 2 - 4 }
     var vehicleMaxX: CGFloat { max(vehicleMinX, giantBuildX - 68) }
-    var launcherOrigin: CGPoint { CGPoint(x: vehicleX, y: dockTopY - 42) }
+
+    var turretPivot: CGPoint {
+        CGPoint(
+            x: vehicleX + vehicleFacing * 10,
+            y: dockTopY - 37 + vehicleBounce * 3.0
+        )
+    }
+
+    var effectiveAimAngle: CGFloat {
+        if let vel = currentAimVelocity(), hypot(vel.dx, vel.dy) > 1 {
+            return atan2(vel.dy, vel.dx)
+        }
+        return lastAimAngle ?? (vehicleFacing >= 0 ? -0.58 : -.pi + 0.58)
+    }
+
+    func muzzlePoint(forAngle angle: CGFloat, recoil: CGFloat) -> CGPoint {
+        let reach = Self.turretBarrelLength - recoil * 7.0
+        return CGPoint(
+            x: turretPivot.x + cos(angle) * reach,
+            y: turretPivot.y + sin(angle) * reach
+        )
+    }
+
+    var launcherOrigin: CGPoint {
+        muzzlePoint(forAngle: effectiveAimAngle, recoil: turretRecoil)
+    }
 
     init(autoStartTimer: Bool = true) {
+        self.autoStartTimer = autoStartTimer
         loadSavedState()
         resetDrifts(seeded: true)
         seedFlakes(count: 68)
@@ -373,6 +414,27 @@ final class GameModel: ObservableObject {
         lastEventText = clickThrough
             ? "Click-through on • Clicks pass to desktop icons & apps (use snowflake menu bar icon to control)"
             : "Interactive mode • Click or drag anywhere to throw snowballs"
+    }
+
+    func setPaused(_ paused: Bool) {
+        guard isPaused != paused else { return }
+        isPaused = paused
+        if paused {
+            moveInput = 0
+            isDragging = false
+            showKeyboardPreview = false
+            stopLoop()
+            lastEventText = "Paused • Resume from the menu bar icon"
+        } else {
+            lastEventText = "Resumed • Snowball Game is active"
+            if autoStartTimer {
+                startLoop()
+            }
+        }
+    }
+
+    func togglePaused() {
+        setPaused(!isPaused)
     }
 
     func startLoop() {
@@ -473,7 +535,11 @@ final class GameModel: ObservableObject {
         projectiles.removeAll()
         deliveryClods.removeAll()
         particles.removeAll()
+        muzzleFlashes.removeAll()
         popups.removeAll()
+        turretRecoil = 0
+        vehicleBounce = 0
+        lastAimAngle = nil
         giantProgress = 0.14
         currentScoops = 0
         currentHits = 0
@@ -513,7 +579,7 @@ final class GameModel: ObservableObject {
         let dx = dragStart.x - dragCurrent.x
         let dy = dragStart.y - dragCurrent.y
         if hypot(dx, dy) < 10 {
-            launchSnowball(velocity: ballisticVelocity(from: launcherOrigin, to: point))
+            launchSnowball(velocity: ballisticVelocity(from: turretPivot, to: point))
         } else {
             launchSnowball(velocity: clampedVelocity(dx: dx * Self.slingshotPowerScale, dy: dy * Self.slingshotPowerScale))
         }
@@ -538,9 +604,15 @@ final class GameModel: ObservableObject {
         packedSnowballs -= 1
         let clamped = clampedVelocity(dx: velocity.dx, dy: velocity.dy)
         if abs(clamped.dx) > 15 { vehicleFacing = clamped.dx >= 0 ? 1 : -1 }
-        projectiles.append(SnowballProjectile(position: launcherOrigin, velocity: clamped, trail: [launcherOrigin]))
+        let aim = atan2(clamped.dy, clamped.dx)
+        lastAimAngle = aim
+        let muzzle = muzzlePoint(forAngle: aim, recoil: 0)
+        turretRecoil = 1.0
+        vehicleBounce = 1.0
+        projectiles.append(SnowballProjectile(position: muzzle, velocity: clamped, trail: [muzzle]))
         throwsCount += 1
-        spawnSplat(at: launcherOrigin, count: 5, accent: false)
+        muzzleFlashes.append(MuzzleFlash(position: muzzle, angle: aim))
+        spawnMuzzleBlast(at: muzzle, angle: aim)
     }
 
     func predictedTrajectoryPoints() -> [CGPoint] {
@@ -565,9 +637,12 @@ final class GameModel: ObservableObject {
     }
 
     func step(dt: TimeInterval) {
+        guard !isPaused else { return }
         let safeDt = min(max(dt, 0), 0.05)
         let fdt = CGFloat(safeDt)
         activeGiantPulse = max(0, activeGiantPulse - fdt * 3.5)
+        turretRecoil = max(0, turretRecoil - fdt * 5.2)
+        vehicleBounce = max(0, vehicleBounce - fdt * 6.0)
         currentBuildSeconds += safeDt
 
         windPhase += fdt * (weatherMode == .blizzard ? 2.1 : 1.0)
@@ -594,6 +669,7 @@ final class GameModel: ObservableObject {
         updateProjectiles(dt: fdt)
         updateTargets(dt: fdt)
         updateParticles(dt: safeDt)
+        updateMuzzleFlashes(dt: safeDt)
         updatePopups(dt: safeDt)
 
         let cap = weatherMode == .blizzard ? 210 : (weatherMode == .flurry ? 128 : 74)
@@ -956,7 +1032,7 @@ final class GameModel: ObservableObject {
         if isDragging {
             let dx = dragStart.x - dragCurrent.x
             let dy = dragStart.y - dragCurrent.y
-            return hypot(dx, dy) < 10 ? ballisticVelocity(from: launcherOrigin, to: dragCurrent) : clampedVelocity(dx: dx * Self.slingshotPowerScale, dy: dy * Self.slingshotPowerScale)
+            return hypot(dx, dy) < 10 ? ballisticVelocity(from: turretPivot, to: dragCurrent) : clampedVelocity(dx: dx * Self.slingshotPowerScale, dy: dy * Self.slingshotPowerScale)
         }
         if showKeyboardPreview {
             return CGVector(dx: cos(keyboardAimAngle) * keyboardPower, dy: -sin(keyboardAimAngle) * keyboardPower)
@@ -1019,6 +1095,47 @@ final class GameModel: ObservableObject {
             let angle = CGFloat.random(in: 0...(2 * .pi))
             let speed = CGFloat.random(in: 60...250)
             particles.append(SnowParticle(position: point, velocity: CGPoint(x: cos(angle) * speed, y: sin(angle) * speed - 65), radius: CGFloat.random(in: 2.2...5.6), alpha: 1, life: 0, maxLife: Double.random(in: 0.38...0.8), isAccent: accent && i % 3 == 0))
+        }
+    }
+
+    private func spawnMuzzleBlast(at point: CGPoint, angle: CGFloat) {
+        for _ in 0..<14 {
+            let spread = angle + CGFloat.random(in: -0.42...0.42)
+            let speed = CGFloat.random(in: 110...290)
+            particles.append(
+                SnowParticle(
+                    position: point,
+                    velocity: CGPoint(x: cos(spread) * speed, y: sin(spread) * speed),
+                    radius: CGFloat.random(in: 2.4...5.8),
+                    alpha: 0.95,
+                    life: 0,
+                    maxLife: Double.random(in: 0.24...0.52),
+                    isAccent: false
+                )
+            )
+        }
+        for _ in 0..<4 {
+            let spread = angle + CGFloat.random(in: -0.30...0.30)
+            let speed = CGFloat.random(in: 180...340)
+            particles.append(
+                SnowParticle(
+                    position: point,
+                    velocity: CGPoint(x: cos(spread) * speed, y: sin(spread) * speed),
+                    radius: CGFloat.random(in: 1.8...3.4),
+                    alpha: 1.0,
+                    life: 0,
+                    maxLife: Double.random(in: 0.16...0.30),
+                    isAccent: true
+                )
+            )
+        }
+    }
+
+    private func updateMuzzleFlashes(dt: TimeInterval) {
+        muzzleFlashes = muzzleFlashes.compactMap { flash in
+            var copy = flash
+            copy.life += dt
+            return copy.life < copy.maxLife ? copy : nil
         }
     }
 

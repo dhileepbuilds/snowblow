@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Award, BatteryFull, CloudSnow, Palette, Search, SlidersHorizontal, Volume2, VolumeX, Wifi, Wind } from 'lucide-react';
+import { Award, BatteryFull, CloudSnow, Palette, Pause, PauseCircle, Search, SlidersHorizontal, Snowflake, Volume2, VolumeX, Wifi, Wind } from 'lucide-react';
 import {
   FinderIcon,
   NotesIcon,
@@ -24,7 +24,7 @@ import { snowballSound } from './game/sound';
 const WALLPAPER_URL = '/src/assets/images/macbook_default_wallpaper_1798531027020.jpg';
 const MENU_BAR_HEIGHT = 28;
 
-type OpenMenu = null | 'game' | 'window';
+type OpenMenu = null | 'game' | 'window' | 'tray';
 type FocusedWindow = 'notes' | 'terminal';
 
 function formatMacClock(date: Date): string {
@@ -48,6 +48,9 @@ export default function App() {
 
   const [dockVisible, setDockVisible] = useState(true);
   const [gameEnabled, setGameEnabled] = useState(true);
+  const [isPaused, setIsPaused] = useState(false);
+  const isPausedRef = useRef(false);
+  const weatherModeRef = useRef<WeatherMode>('calm');
   const [showGuides, setShowGuides] = useState(false);
   const [muted, setMuted] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
@@ -145,6 +148,7 @@ export default function App() {
   useEffect(() => {
     const engine = new DockSnowballEngine({
       onSnapshot: (next) => {
+        weatherModeRef.current = next.weatherMode;
         setSnap(next);
       },
       onThrow: () => snowballSound.playThrow(),
@@ -170,6 +174,11 @@ export default function App() {
     const frame = (now: number) => {
       const dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
+
+      if (isPausedRef.current) {
+        rafId = requestAnimationFrame(frame);
+        return;
+      }
 
       const w = window.innerWidth;
       const h = window.innerHeight;
@@ -212,6 +221,30 @@ export default function App() {
     };
   }, [appendLog, dockVisible]);
 
+  const syncWindAudio = useCallback((mode: WeatherMode) => {
+    snowballSound.setWindLevel(mode === 'blizzard' ? 1 : mode === 'flurry' ? 0.35 : 0);
+  }, []);
+
+  const setPausedState = useCallback(
+    (nextPaused: boolean) => {
+      isPausedRef.current = nextPaused;
+      setIsPaused(nextPaused);
+      if (nextPaused) {
+        keysRef.current.left = false;
+        keysRef.current.right = false;
+        engineRef.current?.setMoveInput(0);
+        engineRef.current?.cancelDrag();
+        snowballSound.setWindLevel(0);
+        appendLog('[SnowballScreenGame] Paused — resume anytime from the menu bar icon');
+      } else {
+        setGameEnabled(true);
+        syncWindAudio(weatherModeRef.current);
+        appendLog('[SnowballScreenGame] Resumed');
+      }
+    },
+    [appendLog, syncWindAudio]
+  );
+
   // Keyboard controls: Left/Right or A/D drive the vehicle, Up/Down tilt aim, Space throws, R resets
   useEffect(() => {
     const syncDir = () => {
@@ -220,7 +253,13 @@ export default function App() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setPausedState(!isPausedRef.current);
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isPausedRef.current) return;
       if (e.key === 'g' || e.key === 'G') {
         e.preventDefault();
         setGalleryOpen((v) => !v);
@@ -302,19 +341,17 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [galleryOpen]);
-
-  const syncWindAudio = (mode: WeatherMode) => {
-    snowballSound.setWindLevel(mode === 'blizzard' ? 1 : mode === 'flurry' ? 0.35 : 0);
-  };
+  }, [galleryOpen, setPausedState]);
 
   const handleSetWeather = (mode: WeatherMode) => {
+    if (isPausedRef.current) setPausedState(false);
     setGameEnabled(true);
     engineRef.current?.setWeatherMode(mode);
     syncWindAudio(mode);
   };
 
   const handleCycleWeather = () => {
+    if (isPausedRef.current) setPausedState(false);
     setGameEnabled(true);
     const next = engineRef.current?.cycleWeatherMode();
     if (next) syncWindAudio(next);
@@ -459,8 +496,8 @@ export default function App() {
         />
       )}
 
-      {/* Full-Screen Transparent Snowball Game Layer (no separate window box) */}
-      {gameEnabled && (
+      {/* Full-Screen Transparent Snowball Game Layer (hidden while paused so desktop is fully usable) */}
+      {gameEnabled && !isPaused && (
         <canvas
           ref={canvasRef}
           onPointerMove={(e) => {
@@ -511,6 +548,15 @@ export default function App() {
             </button>
             {openMenu === 'game' && (
               <div className="absolute left-0 top-[26px] w-56 overflow-hidden rounded-lg border border-white/15 bg-[#1b2436]/92 py-1 text-[12px] shadow-[0_14px_34px_rgba(0,0,0,0.48)] backdrop-blur-xl">
+                <MenuItem
+                  label={isPaused ? 'Resume Snowball Game' : 'Pause Snowball Game'}
+                  shortcut="⌘⇧P"
+                  onClick={() => {
+                    setPausedState(!isPaused);
+                    setOpenMenu(null);
+                  }}
+                />
+                <div className="my-1 border-t border-white/10" />
                 <MenuItem
                   label="Snow Giants Gallery"
                   shortcut="G"
@@ -637,6 +683,86 @@ export default function App() {
 
         {/* Right System Tray */}
         <div className="flex items-center gap-3.5 text-white/90 whitespace-nowrap">
+          {/* MenuBarExtra Snowflake / Pause Control */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setOpenMenu((m) => (m === 'tray' ? null : 'tray'))}
+              aria-label={isPaused ? 'Snowball Game Paused Menu' : 'Snowball Game Menu Bar'}
+              title={isPaused ? 'Snowball Game paused — click to resume' : 'Snowball Game menu bar controls'}
+              className={`flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors cursor-pointer ${
+                openMenu === 'tray'
+                  ? 'bg-white/20'
+                  : isPaused
+                  ? 'bg-[#f59e0b]/25 text-[#fde68a] hover:bg-[#f59e0b]/35'
+                  : 'hover:bg-white/15'
+              }`}
+            >
+              {isPaused ? (
+                <>
+                  <PauseCircle className="h-[13.5px] w-[13.5px]" aria-hidden="true" />
+                  <span className="text-[11px] font-medium">Paused</span>
+                </>
+              ) : (
+                <Snowflake className="h-[13.5px] w-[13.5px]" aria-hidden="true" />
+              )}
+            </button>
+            {openMenu === 'tray' && (
+              <div className="absolute right-0 top-[26px] w-60 overflow-hidden rounded-lg border border-white/15 bg-[#1b2436]/94 py-1 text-[12px] shadow-[0_14px_34px_rgba(0,0,0,0.48)] backdrop-blur-xl">
+                <MenuItem
+                  label={isPaused ? 'Resume Snowball Game' : 'Pause Snowball Game'}
+                  shortcut="⌘⇧P"
+                  onClick={() => {
+                    setPausedState(!isPaused);
+                    setOpenMenu(null);
+                  }}
+                />
+                <div className="my-1 border-t border-white/10" />
+                <MenuItem
+                  label="Snow Giants Gallery"
+                  shortcut="G"
+                  onClick={() => {
+                    setGalleryOpen(true);
+                    setOpenMenu(null);
+                  }}
+                />
+                <MenuItem
+                  label={snap.weatherMode === 'blizzard' ? 'Calm Snowfall' : 'Toggle Blizzard'}
+                  shortcut="B"
+                  onClick={() => {
+                    handleSetWeather(snap.weatherMode === 'blizzard' ? 'calm' : 'blizzard');
+                    setOpenMenu(null);
+                  }}
+                />
+                <MenuItem
+                  label="Drop Snow Burst"
+                  onClick={() => {
+                    if (isPausedRef.current) setPausedState(false);
+                    engineRef.current?.dropSnowBurst();
+                    setOpenMenu(null);
+                  }}
+                />
+                <MenuItem
+                  label={snap.autoDrive ? '✓ Auto-Scoop Vehicle' : 'Auto-Scoop Vehicle'}
+                  onClick={() => {
+                    engineRef.current?.setAutoDrive(!snap.autoDrive);
+                    setOpenMenu(null);
+                  }}
+                />
+                <div className="my-1 border-t border-white/10" />
+                <MenuItem
+                  label="Reset Score & Snow"
+                  shortcut="R"
+                  onClick={() => {
+                    if (isPausedRef.current) setPausedState(false);
+                    engineRef.current?.resetGame();
+                    setOpenMenu(null);
+                  }}
+                />
+              </div>
+            )}
+          </div>
+
           <Wifi className="h-[13px] w-[13px]" aria-hidden="true" />
           <div className="hidden sm:flex items-center gap-1">
             <span className="text-[11px] tabular-nums">92%</span>
@@ -648,7 +774,8 @@ export default function App() {
         </div>
       </header>
 
-      {/* Lightweight Desktop HUD Overlay (unboxed translucent strip, no window box) */}
+      {/* Lightweight Desktop HUD Overlay (hidden while paused so desktop stays completely clear) */}
+      {!isPaused && gameEnabled && (
       <div className="absolute left-5 top-[44px] z-40 flex flex-col gap-1">
         <div className="flex flex-wrap items-center gap-3 rounded-xl bg-[#0f172a]/55 px-3.5 py-2 text-[12px] backdrop-blur-xl">
           <div className="flex items-center gap-1.5 whitespace-nowrap">
@@ -750,6 +877,16 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => setPausedState(true)}
+            title="Pause and hide overlay (resume from the menu bar icon)"
+            className="flex items-center gap-1.5 rounded-md bg-white/14 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/22 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+            Pause
+          </button>
+
+          <button
+            type="button"
             onClick={() => engineRef.current?.resetGame()}
             className="rounded-md bg-white/12 px-2.5 py-1 text-[11px] font-medium text-white/90 hover:bg-white/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
@@ -767,22 +904,27 @@ export default function App() {
         </div>
 
         <p className="pl-1 text-[11px] text-white/78 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
-          {snap.lastEventText} · ←/→ drive · B blizzard · V skin · G gallery
+          {snap.lastEventText} · ←/→ drive · B blizzard · V skin · G gallery · ⌘⇧P pause
         </p>
       </div>
+      )}
 
       {/* Desktop Shortcut Icon (Top Right) */}
       <button
         type="button"
         onClick={() => {
-          setGameEnabled(true);
-          engineRef.current?.dropSnowBurst();
+          if (isPausedRef.current) {
+            setPausedState(false);
+          } else {
+            setGameEnabled(true);
+            engineRef.current?.dropSnowBurst();
+          }
         }}
         className="absolute right-6 top-12 z-40 flex w-[88px] flex-col items-center gap-1.5 rounded-lg p-2 hover:bg-white/12 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#60a5fa] cursor-pointer"
       >
         <SnowballAppIcon className="h-12 w-12 drop-shadow-[0_8px_16px_rgba(0,0,0,0.45)]" />
         <span className="text-center text-[11px] font-medium leading-tight text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
-          SnowballGame
+          {isPaused ? 'Resume Snowball' : 'SnowballGame'}
         </span>
       </button>
 
@@ -810,13 +952,17 @@ export default function App() {
           <div className="mx-1 mb-2 h-9 w-[1px] bg-white/24" aria-hidden="true" />
 
           <DockButton
-            label="Snowball Game"
-            active={gameEnabled}
+            label={isPaused ? 'Resume Snowball Game' : 'Snowball Game'}
+            active={gameEnabled && !isPaused}
             hovered={hoveredDockId === 'snowball'}
             onHover={(h) => setHoveredDockId(h ? 'snowball' : null)}
             onClick={() => {
-              setGameEnabled(true);
-              engineRef.current?.dropSnowBurst();
+              if (isPausedRef.current) {
+                setPausedState(false);
+              } else {
+                setGameEnabled(true);
+                engineRef.current?.dropSnowBurst();
+              }
             }}
           >
             <SnowballAppIcon className="w-11 h-11 drop-shadow-[0_6px_12px_rgba(0,0,0,0.35)]" />

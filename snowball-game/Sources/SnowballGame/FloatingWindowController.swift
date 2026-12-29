@@ -225,11 +225,12 @@ final class FloatingWindowController: NSWindowController, NSWindowDelegate {
     init(gameModel: GameModel) {
         self.gameModel = gameModel
 
+        let initialFrame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
         let window = OverlayWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1280, height: 720),
+            contentRect: initialFrame,
             styleMask: [.borderless],
             backing: .buffered,
-            defer: false
+            defer: true
         )
         window.title = "Snowball Screen Game"
         window.titleVisibility = .hidden
@@ -308,6 +309,10 @@ final class FloatingWindowController: NSWindowController, NSWindowDelegate {
 
     func applyOverlaySettings() {
         guard let window else { return }
+        if gameModel.isPaused {
+            window.orderOut(nil)
+            return
+        }
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = false
@@ -370,13 +375,17 @@ final class FloatingWindowController: NSWindowController, NSWindowDelegate {
         dockPollTimer?.invalidate()
         dockPollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+                guard let self, !self.gameModel.isPaused, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
                 self.refreshDockBounds(screenFrame: screen.frame, visibleFrame: screen.visibleFrame)
             }
         }
     }
 
     func showAndFocus() {
+        guard !gameModel.isPaused else {
+            window?.orderOut(nil)
+            return
+        }
         applyOverlaySettings()
         if gameModel.overlayLayerMode == .floatingOverlay && !gameModel.clickThrough {
             showWindow(nil)
@@ -402,6 +411,25 @@ final class FloatingWindowController: NSWindowController, NSWindowDelegate {
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
                     self?.applyOverlaySettings()
+                }
+            }
+            .store(in: &cancellables)
+
+        gameModel.$isPaused
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [weak self] paused in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if paused {
+                        self.dockPollTimer?.invalidate()
+                        self.dockPollTimer = nil
+                        self.window?.orderOut(nil)
+                    } else {
+                        self.installDockPollTimer()
+                        self.fitToMainScreenAboveDock()
+                        self.showAndFocus()
+                    }
                 }
             }
             .store(in: &cancellables)
@@ -464,7 +492,7 @@ final class FloatingWindowController: NSWindowController, NSWindowDelegate {
             let keyCode = event.keyCode
             let hasModifiers = !event.modifierFlags.intersection([.command, .option, .control]).isEmpty
             let handled = MainActor.assumeIsolated {
-                guard let self else { return false }
+                guard let self, !self.gameModel.isPaused else { return false }
                 switch keyCode {
                 case 123, 0: // Left Arrow / A: drive vehicle left
                     self.gameModel.setMoveInput(-1)
@@ -547,7 +575,8 @@ final class FloatingWindowController: NSWindowController, NSWindowDelegate {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.fitToMainScreenAboveDock()
+                guard let self, !self.gameModel.isPaused else { return }
+                self.fitToMainScreenAboveDock()
             }
         }
     }

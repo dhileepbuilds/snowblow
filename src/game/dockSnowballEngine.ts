@@ -61,6 +61,14 @@ export interface Point {
   y: number;
 }
 
+export interface MuzzleFlash {
+  x: number;
+  y: number;
+  angle: number;
+  life: number;
+  maxLife: number;
+}
+
 export interface SnowballProjectile {
   id: number;
   x: number;
@@ -278,12 +286,17 @@ export class DockSnowballEngine {
   private showKeyboardPreview = false;
 
   // Entities
+  private static readonly turretBarrelLength = 22;
   private nextId = 1;
   private projectiles: SnowballProjectile[] = [];
   private targets: TargetEntity[] = [];
   private particles: SnowParticle[] = [];
+  private muzzleFlashes: MuzzleFlash[] = [];
   private popups: FloatingPopup[] = [];
   private flakes: FallingSnowflake[] = [];
+  private turretRecoil = 0;
+  private vehicleBounce = 0;
+  private lastAimAngle: number | null = null;
 
   // Scores
   private score = 0;
@@ -459,11 +472,32 @@ export class DockSnowballEngine {
     return Math.max(this.dockBounds.left + 90, this.dockBounds.right - 36);
   }
 
-  get launcherOrigin(): Point {
+  get turretPivot(): Point {
     return {
-      x: this.vehicleX,
-      y: this.dockBounds.top - 42,
+      x: this.vehicleX + this.vehicleFacing * 10,
+      y: this.dockBounds.top - 37 + this.vehicleBounce * 3,
     };
+  }
+
+  get effectiveAimAngle(): number {
+    const vel = this.currentAimVelocity();
+    if (vel && Math.hypot(vel.x, vel.y) > 1) {
+      return Math.atan2(vel.y, vel.x);
+    }
+    return this.lastAimAngle ?? (this.vehicleFacing >= 0 ? -0.58 : -Math.PI + 0.58);
+  }
+
+  private getMuzzlePoint(angle: number, recoil: number): Point {
+    const pivot = this.turretPivot;
+    const reach = DockSnowballEngine.turretBarrelLength - recoil * 7;
+    return {
+      x: pivot.x + Math.cos(angle) * reach,
+      y: pivot.y + Math.sin(angle) * reach,
+    };
+  }
+
+  get launcherOrigin(): Point {
+    return this.getMuzzlePoint(this.effectiveAimAngle, this.turretRecoil);
   }
 
   get giantStageLabel(): string {
@@ -516,7 +550,11 @@ export class DockSnowballEngine {
     this.projectiles = [];
     this.deliveryClods = [];
     this.particles = [];
+    this.muzzleFlashes = [];
     this.popups = [];
+    this.turretRecoil = 0;
+    this.vehicleBounce = 0;
+    this.lastAimAngle = null;
     this.giantProgress = 0.14;
     this.currentBuildSeconds = 0;
     this.currentScoops = 0;
@@ -561,7 +599,7 @@ export class DockSnowballEngine {
     const dist = Math.hypot(dx, dy);
 
     if (dist < 10) {
-      const vel = this.ballisticVelocity(this.launcherOrigin, point);
+      const vel = this.ballisticVelocity(this.turretPivot, point);
       this.launchSnowball(vel);
     } else {
       const vel = this.clampedVelocity(
@@ -597,24 +635,35 @@ export class DockSnowballEngine {
     }
 
     this.packedSnowballs -= 1;
-    const origin = this.launcherOrigin;
     const clamped = this.clampedVelocity(vel.x, vel.y);
     if (Math.abs(clamped.x) > 15) {
       this.vehicleFacing = clamped.x >= 0 ? 1 : -1;
     }
+    const aim = Math.atan2(clamped.y, clamped.x);
+    this.lastAimAngle = aim;
+    const muzzle = this.getMuzzlePoint(aim, 0);
+    this.turretRecoil = 1;
+    this.vehicleBounce = 1;
 
     this.projectiles.push({
       id: this.nextId++,
-      x: origin.x,
-      y: origin.y,
+      x: muzzle.x,
+      y: muzzle.y,
       vx: clamped.x,
       vy: clamped.y,
       bounces: 0,
-      trail: [{ ...origin }],
+      trail: [{ ...muzzle }],
     });
     this.throwsCount += 1;
     this.currentThrows += 1;
-    this.spawnSplat(origin, 5, false);
+    this.muzzleFlashes.push({
+      x: muzzle.x,
+      y: muzzle.y,
+      angle: aim,
+      life: 0,
+      maxLife: 0.26,
+    });
+    this.spawnMuzzleBlast(muzzle, aim);
     this.callbacks.onThrow();
     this.emitSnapshot();
   }
@@ -624,6 +673,8 @@ export class DockSnowballEngine {
   step(dt: number) {
     const safeDt = Math.min(Math.max(dt, 0), 0.05);
     this.activeGiantPulse = Math.max(0, this.activeGiantPulse - safeDt * 3.5);
+    this.turretRecoil = Math.max(0, this.turretRecoil - safeDt * 5.2);
+    this.vehicleBounce = Math.max(0, this.vehicleBounce - safeDt * 6.0);
     this.currentBuildSeconds += safeDt;
 
     this.updateWeather(safeDt);
@@ -634,6 +685,7 @@ export class DockSnowballEngine {
     this.updateProjectiles(safeDt);
     this.updateTargets(safeDt);
     this.updateParticles(safeDt);
+    this.updateMuzzleFlashes(safeDt);
     this.updatePopups(safeDt);
 
     const targetFlakeCount =
@@ -1230,7 +1282,7 @@ export class DockSnowballEngine {
       const dx = this.dragStart.x - this.dragCurrent.x;
       const dy = this.dragStart.y - this.dragCurrent.y;
       if (Math.hypot(dx, dy) < 10) {
-        return this.ballisticVelocity(this.launcherOrigin, this.dragCurrent);
+        return this.ballisticVelocity(this.turretPivot, this.dragCurrent);
       }
       return this.clampedVelocity(
         dx * DockSnowballEngine.slingshotPowerScale,
@@ -1244,7 +1296,7 @@ export class DockSnowballEngine {
       };
     }
     if (this.hoverPoint && this.packedSnowballs > 0) {
-      return this.ballisticVelocity(this.launcherOrigin, this.hoverPoint);
+      return this.ballisticVelocity(this.turretPivot, this.hoverPoint);
     }
     return null;
   }
@@ -1274,6 +1326,46 @@ export class DockSnowballEngine {
         kind: accent && i % 3 === 0 ? 'accent' : 'snow',
       });
     }
+  }
+
+  private spawnMuzzleBlast(point: Point, angle: number) {
+    for (let i = 0; i < 14; i++) {
+      const spread = angle + (Math.random() - 0.5) * 0.84;
+      const speed = 110 + Math.random() * 180;
+      this.particles.push({
+        x: point.x,
+        y: point.y,
+        vx: Math.cos(spread) * speed,
+        vy: Math.sin(spread) * speed,
+        radius: 2.4 + Math.random() * 3.4,
+        alpha: 0.95,
+        life: 0,
+        maxLife: 0.24 + Math.random() * 0.28,
+        kind: 'snow',
+      });
+    }
+    for (let i = 0; i < 4; i++) {
+      const spread = angle + (Math.random() - 0.5) * 0.6;
+      const speed = 180 + Math.random() * 160;
+      this.particles.push({
+        x: point.x,
+        y: point.y,
+        vx: Math.cos(spread) * speed,
+        vy: Math.sin(spread) * speed,
+        radius: 1.8 + Math.random() * 1.6,
+        alpha: 1,
+        life: 0,
+        maxLife: 0.16 + Math.random() * 0.14,
+        kind: 'accent',
+      });
+    }
+  }
+
+  private updateMuzzleFlashes(dt: number) {
+    this.muzzleFlashes = this.muzzleFlashes.filter((flash) => {
+      flash.life += dt;
+      return flash.life < flash.maxLife;
+    });
   }
 
   private updateParticles(dt: number) {
@@ -1342,6 +1434,7 @@ export class DockSnowballEngine {
     this.drawDeliveryClods(ctx);
     this.drawProjectiles(ctx);
     this.drawParticles(ctx);
+    this.drawMuzzleFlashes(ctx);
     this.drawPopups(ctx);
   }
 
@@ -1624,6 +1717,22 @@ export class DockSnowballEngine {
     const origin = this.launcherOrigin;
     const opacityScale = this.isDragging ? 1 : 0.45;
 
+    // Subtle glowing reticle right on the muzzle tip
+    this.fillCircle(
+      ctx,
+      origin.x,
+      origin.y,
+      6.5,
+      `rgba(173, 235, 255, ${(this.isDragging ? 0.35 : 0.22).toFixed(2)})`
+    );
+    this.fillCircle(
+      ctx,
+      origin.x,
+      origin.y,
+      2.6,
+      `rgba(255, 255, 255, ${(this.isDragging ? 0.95 : 0.7).toFixed(2)})`
+    );
+
     const windAccel = this.currentWind * 0.72;
     for (let i = 1; i <= 16; i++) {
       const t = i * 0.052;
@@ -1659,6 +1768,8 @@ export class DockSnowballEngine {
     const x = this.vehicleX;
     const y = this.dockBounds.top;
     const f = this.vehicleFacing;
+    const bounceY = this.vehicleBounce * 3;
+    const skin = this.activeVehicleSkin;
 
     ctx.save();
     ctx.translate(x, y);
@@ -1669,6 +1780,10 @@ export class DockSnowballEngine {
     ctx.fill();
 
     ctx.scale(f, 1);
+
+    // Body/cab reacts with subtle suspension squash on launch while tread stays grounded
+    ctx.save();
+    ctx.translate(0, bounceY);
 
     // Headlight beam
     const beam = ctx.createLinearGradient(34, -18, 124, -4);
@@ -1689,7 +1804,6 @@ export class DockSnowballEngine {
       this.drawShadedSnowball(ctx, 37, -10 - moundR * 0.45, moundR);
     }
 
-    const skin = this.activeVehicleSkin;
     // Front curved snowplow scoop
     ctx.beginPath();
     ctx.moveTo(32, -14);
@@ -1770,13 +1884,13 @@ export class DockSnowballEngine {
     ctx.fillStyle = '#fef08a';
     ctx.fill();
 
-    // Top launcher ring & beacon
+    // Roof turret pedestal mount
     ctx.fillStyle = '#1e293b';
-    ctx.fillRect(4, -39, 10, 4);
-    ctx.fillStyle = skin.beaconColor;
     ctx.beginPath();
-    ctx.arc(9, -40, 2.6, 0, Math.PI * 2);
+    ctx.roundRect(3, -39, 14, 5, 2);
     ctx.fill();
+
+    ctx.restore();
 
     // Rubber tread track
     ctx.fillStyle = '#18181b';
@@ -1803,6 +1917,46 @@ export class DockSnowballEngine {
       ctx.stroke();
       ctx.restore();
     }
+
+    ctx.restore();
+
+    // Rotating roof-mounted snow cannon turret drawn in unflipped world coordinates
+    const pivot = this.turretPivot;
+    const recoil = this.turretRecoil * 7;
+    const barrelLen = DockSnowballEngine.turretBarrelLength;
+    ctx.save();
+    ctx.translate(pivot.x, pivot.y);
+    ctx.rotate(this.effectiveAimAngle);
+
+    const barrelGrad = ctx.createLinearGradient(0, -4.5, 0, 4.5);
+    barrelGrad.addColorStop(0, '#6b7280');
+    barrelGrad.addColorStop(0.45, '#cbd5e1');
+    barrelGrad.addColorStop(1, '#334155');
+    ctx.fillStyle = barrelGrad;
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(-5 - recoil, -4.2, barrelLen + 4, 8.4, 2.2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Skin accent collar band
+    ctx.fillStyle = skin.beaconColor;
+    ctx.fillRect(barrelLen - 9 - recoil, -4.6, 3.6, 9.2);
+
+    // Flared muzzle lip
+    ctx.fillStyle = '#1f2937';
+    ctx.strokeStyle = 'rgba(203, 213, 225, 0.65)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.roundRect(barrelLen - 3 - recoil, -5.6, 4.4, 11.2, 1.4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Pivot hinge cap
+    this.fillCircle(ctx, 0, 0, 5.5, '#1f2937');
+    this.fillCircle(ctx, 0, 0, 3.2, skin.beaconColor);
+    this.fillCircle(ctx, -1, -1, 1.1, 'rgba(255, 255, 255, 0.65)');
 
     ctx.restore();
   }
@@ -1877,6 +2031,55 @@ export class DockSnowballEngine {
           ? `rgba(255, 212, 82, ${p.alpha.toFixed(2)})`
           : `rgba(255, 255, 255, ${p.alpha.toFixed(2)})`;
       ctx.fill();
+    }
+  }
+
+  private drawMuzzleFlashes(ctx: CanvasRenderingContext2D) {
+    for (const flash of this.muzzleFlashes) {
+      const progress = flash.life / flash.maxLife;
+      const fade = Math.max(0, 1 - progress);
+
+      // Expanding icy shockwave ring drifting forward along the barrel axis
+      const ringDist = progress * 20;
+      const ringRadius = 5 + progress * 22;
+      const rx = flash.x + Math.cos(flash.angle) * ringDist;
+      const ry = flash.y + Math.sin(flash.angle) * ringDist;
+      ctx.beginPath();
+      ctx.arc(rx, ry, ringRadius, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(184, 240, 255, ${(fade * 0.85).toFixed(2)})`;
+      ctx.lineWidth = Math.max(0.8, 3.2 * fade);
+      ctx.stroke();
+
+      // Bright directional muzzle flare cone during first ~45% of lifetime
+      if (progress < 0.45) {
+        const flareFade = 1 - progress / 0.45;
+        ctx.save();
+        ctx.translate(flash.x, flash.y);
+        ctx.rotate(flash.angle);
+
+        const grad = ctx.createLinearGradient(0, 0, 28, 0);
+        grad.addColorStop(0, `rgba(255, 255, 255, ${(flareFade * 0.95).toFixed(2)})`);
+        grad.addColorStop(0.55, `rgba(255, 224, 143, ${(flareFade * 0.72).toFixed(2)})`);
+        grad.addColorStop(1, 'rgba(255, 224, 143, 0)');
+
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(24 * flareFade + 8, -(9 * flareFade + 4));
+        ctx.lineTo(16 * flareFade + 6, 0);
+        ctx.lineTo(24 * flareFade + 8, 9 * flareFade + 4);
+        ctx.closePath();
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        this.fillCircle(
+          ctx,
+          0,
+          0,
+          7 * flareFade + 3,
+          `rgba(255, 255, 255, ${(flareFade * 0.92).toFixed(2)})`
+        );
+        ctx.restore();
+      }
     }
   }
 

@@ -36,6 +36,28 @@ final class GameModelTests: XCTestCase {
     }
 
     @MainActor
+    func testPauseFreezesSimulationUntilResumed() {
+        let model = GameModel(autoStartTimer: false)
+        model.updateCanvasSize(CGSize(width: 1280, height: 720))
+        model.updateDockBounds(left: 340, right: 940)
+        let savedX = model.vehicleX
+        let savedSeconds = model.currentBuildSeconds
+
+        model.setPaused(true)
+        XCTAssertTrue(model.isPaused)
+        for _ in 0..<60 {
+            model.step(dt: 1.0 / 60.0)
+        }
+        XCTAssertEqual(model.vehicleX, savedX)
+        XCTAssertEqual(model.currentBuildSeconds, savedSeconds)
+
+        model.setPaused(false)
+        XCTAssertFalse(model.isPaused)
+        model.step(dt: 1.0 / 60.0)
+        XCTAssertGreaterThan(model.currentBuildSeconds, savedSeconds)
+    }
+
+    @MainActor
     func testVehicleScoopsAndBuildsSnowGiantIncrementally() {
         let model = GameModel(autoStartTimer: false)
         model.updateCanvasSize(CGSize(width: 1280, height: 720))
