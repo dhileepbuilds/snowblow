@@ -33,14 +33,15 @@
 
 | Release | Format | Requirements |
 | --- | --- | --- |
-| **Latest macOS Build** | [`SnowballGame-macOS.zip`](../../releases/latest) *(replace with your GitHub Release once published)* | macOS 26.0+ (Apple Silicon or Intel) |
+| **Drag & Drop Disk Image** | [`SnowballGame-<version>.dmg`](../../releases/latest) | macOS 26.0+ (Apple Silicon or Intel) |
+| **macOS Installer Package** | [`SnowballGame-<version>.pkg`](../../releases/latest) | macOS 26.0+ (installs to `/Applications`) |
 
 ### Quick Install
-1. Download **`SnowballGame-macOS.zip`** from the [Releases](../../releases) page.
-2. Unzip and drag **`SnowballGame.app`** into `/Applications`.
-3. Open **SnowballGame** — if macOS shows an unsigned-app prompt on first launch, right-click the app and choose **Open**.
+1. Open the [Releases](../../releases/latest) page and download either **`SnowballGame-<version>.dmg`** or **`SnowballGame-<version>.pkg`**.
+2. **DMG:** Open the disk image and drag **`SnowballGame.app`** into **Applications**. **PKG:** Double-click the installer package to install into `/Applications`.
+3. Open **SnowballGame** from Applications — if macOS shows an unsigned-app prompt on first launch, right-click the app and choose **Open**.
 
-> **Hosting a Release?** Run `./snowball-game/build_app.sh` on your Mac. It automatically compiles the Swift 6 release binary, embeds `AppIcon.icns`, ad-hoc signs the bundle, and outputs `snowball-game/dist/SnowballGame-macOS.zip` ready to attach to a GitHub Release.
+> **Automated Sequential Releases:** Every direct push to `main` or merged PR into `main` runs `.github/workflows/release.yml`, increments the next sequential semantic version tag (`v1.0.0`, `v1.0.1`, `v1.1.0`, …), runs `swift test`, builds `SnowballGame-<version>.dmg` + `SnowballGame-<version>.pkg` + `SHA256SUMS.txt`, and publishes a GitHub Release automatically. Local builds via `./snowball-game/build_app.sh [version]` also generate both `.dmg` and `.pkg` in `snowball-game/dist/`.
 
 ---
 
