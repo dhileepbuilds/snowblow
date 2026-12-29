@@ -58,7 +58,7 @@ export default function App() {
   const [hoveredDockId, setHoveredDockId] = useState<string | null>(null);
   const [clockText, setClockText] = useState(() => formatMacClock(new Date()));
   const [wallpaperFailed, setWallpaperFailed] = useState(false);
-  const [dockRect, setDockRect] = useState<DockBounds>({ left: 0, right: 1440, top: 822 });
+  const [dockRect, setDockRect] = useState<DockBounds>({ left: 460, right: 980, top: 822 });
 
   const [snap, setSnap] = useState<ScreenGameSnapshot>({
     score: 0,
@@ -82,7 +82,7 @@ export default function App() {
     weatherMode: 'calm',
     windSpeed: 0,
     autoDrive: true,
-    lastEventText: 'Snow spans the full Dock edge · Vehicle scoops it into Snow Giants',
+    lastEventText: 'Vehicle and snow framed to the measured Dock length',
     giantHistory: [],
   });
 
@@ -98,14 +98,16 @@ export default function App() {
     setViewport({ width: w, height: h });
 
     if (!dockVisible) {
-      setDockRect({ left: 0, right: w, top: h - 4 });
+      const dockW = Math.min(540, Math.max(300, w - 48));
+      const left = (w - dockW) / 2;
+      setDockRect({ left, right: left + dockW, top: h - 4 });
       return;
     }
 
     const el = dockRef.current;
     if (el) {
       const r = el.getBoundingClientRect();
-      setDockRect({ left: 0, right: w, top: r.top });
+      setDockRect({ left: r.left, right: r.right, top: r.top });
     }
   }, [dockVisible]);
 
@@ -174,9 +176,11 @@ export default function App() {
       let liveDock: DockBounds;
       if (dockVisible && dockRef.current) {
         const r = dockRef.current.getBoundingClientRect();
-        liveDock = { left: 0, right: w, top: r.top };
+        liveDock = { left: r.left, right: r.right, top: r.top };
       } else {
-        liveDock = { left: 0, right: w, top: h - 4 };
+        const dw = Math.min(540, Math.max(300, w - 48));
+        const left = (w - dw) / 2;
+        liveDock = { left, right: left + dw, top: h - 4 };
       }
 
       engine.setLayout(w, h, MENU_BAR_HEIGHT, liveDock);
@@ -430,8 +434,8 @@ export default function App() {
               top: dockRect.top - 58,
             }}
           >
-            Dock top track · x=0..{Math.round(viewport.width)} · y=
-            {Math.round(viewport.height - dockRect.top)}pt
+            Dock track · x={Math.round(dockRect.left)}..{Math.round(dockRect.right)} · width=
+            {Math.round(dockRect.right - dockRect.left)}pt · y={Math.round(viewport.height - dockRect.top)}pt
           </div>
         </div>
       )}

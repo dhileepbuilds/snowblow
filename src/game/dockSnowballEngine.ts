@@ -221,10 +221,10 @@ export class DockSnowballEngine {
   static readonly bounceRestitution = 0.44;
   static readonly bounceFriction = 0.68;
   static readonly maxPackedSnowballs = 6;
-  static readonly driftBinsCount = 72;
+  static readonly driftBinsCount = 36;
   static readonly maxDriftHeight = 22;
   static readonly vehicleWidth = 88;
-  static readonly vehicleSpeed = 195;
+  static readonly vehicleSpeed = 175;
 
   private width = 1440;
   private height = 900;
@@ -454,9 +454,9 @@ export class DockSnowballEngine {
     );
   }
 
-  /// Build pad on the right side of the full-width Dock top edge where the Snow Giant grows little by little
+  /// Build pad on the right side of the measured Dock top edge where the Snow Giant grows little by little
   get giantBuildX(): number {
-    return Math.max(140, this.width - 110);
+    return Math.max(this.dockBounds.left + 90, this.dockBounds.right - 36);
   }
 
   get launcherOrigin(): Point {
@@ -491,18 +491,19 @@ export class DockSnowballEngine {
   }
 
   dropSnowBurst() {
-    for (let i = 0; i < 72; i++) {
+    const dockW = Math.max(120, this.dockBounds.right - this.dockBounds.left);
+    for (let i = 0; i < 54; i++) {
       this.flakes.push({
-        x: Math.random() * this.width,
-        y: this.menuBarHeight + Math.random() * 160,
-        vx: -18 + Math.random() * 36,
-        vy: 78 + Math.random() * 72,
-        radius: 2 + Math.random() * 2.6,
+        x: this.dockBounds.left + Math.random() * dockW,
+        y: this.menuBarHeight + Math.random() * 140,
+        vx: -16 + Math.random() * 32,
+        vy: 74 + Math.random() * 68,
+        radius: 2 + Math.random() * 2.5,
         opacity: 0.7 + Math.random() * 0.25,
-        snowAmount: 3.1,
+        snowAmount: 3.0,
       });
     }
-    this.lastEventText = 'Fresh snowfall sweeping across the entire Dock!';
+    this.lastEventText = 'Fresh snowfall dropping onto the Dock!';
     this.emitSnapshot();
   }
 
@@ -682,21 +683,25 @@ export class DockSnowballEngine {
     const count = DockSnowballEngine.driftBinsCount;
     this.driftBins = Array.from({ length: count }, (_, i) => {
       if (!seeded) return 0;
-      if (i > count - 6) return 3.5;
-      const wave = Math.sin((i / count) * Math.PI * 5.0) * 4.0;
-      return Math.max(6, Math.min(17, 11.5 + wave));
+      if (i > count - 4) return 3;
+      const wave = Math.sin((i / count) * Math.PI * 2.8) * 3.8;
+      return Math.max(5.5, Math.min(16.5, 11 + wave));
     });
   }
 
   private seedFlakes(count: number) {
     for (let i = 0; i < count; i++) {
-      const x = Math.random() * this.width;
+      const overDock = Math.random() < 0.72;
+      const dockW = Math.max(120, this.dockBounds.right - this.dockBounds.left);
+      const x = overDock
+        ? this.dockBounds.left + Math.random() * dockW
+        : Math.random() * this.width;
       const y = count > 5 ? Math.random() * this.dockBounds.top : this.menuBarHeight - 8;
       this.flakes.push({
         x,
         y,
         vx: -12 + Math.random() * 24,
-        vy: 38 + Math.random() * 50,
+        vy: 38 + Math.random() * 48,
         radius: 1.5 + Math.random() * 2.5,
         opacity: 0.35 + Math.random() * 0.5,
         snowAmount: 1.85,
@@ -793,35 +798,29 @@ export class DockSnowballEngine {
       return;
     }
 
-    const totalDockSnow = this.driftBins
-      .slice(0, Math.max(1, this.driftBins.length - 2))
-      .reduce((s, h) => s + h, 0);
-
+    // Full end-to-end Dock sweep while auto-scoop is enabled:
+    // 'scooping' drives all the way to the left edge, 'delivering' sweeps all the way back to the giant.
     if (this.vehicleTask === 'scooping') {
-      const targetX = this.findNearestSnowDriftX(maxX);
-
-      // If scoop has a small load (or literally all snow has been gathered), go add it to the Snow Giant!
-      if (this.carrySnow >= 0.48 || (totalDockSnow < 1.2 && this.carrySnow > 0.04)) {
+      const diff = minX - this.vehicleX;
+      if (Math.abs(diff) <= 6) {
         this.vehicleTask = 'delivering';
-      } else if (targetX !== null) {
-        const diff = targetX - this.vehicleX;
-        targetDir = Math.abs(diff) > 6 ? Math.sign(diff) : 0;
-      } else if (this.carrySnow > 0.04) {
-        this.vehicleTask = 'delivering';
+        targetDir = 1;
       } else {
-        targetDir = 0;
+        targetDir = -1;
       }
     }
 
     if (this.vehicleTask === 'delivering') {
       const diff = dropOffX - this.vehicleX;
-      if (Math.abs(diff) <= 10) {
-        this.tossLittleSnowToGiant();
+      if (Math.abs(diff) <= 6) {
+        if (this.carrySnow > 0.01) {
+          this.tossLittleSnowToGiant();
+        }
         this.vehicleTask = 'depositing';
         this.depositCooldown = 0.28;
         targetDir = 0;
       } else {
-        targetDir = Math.sign(diff);
+        targetDir = 1;
       }
     }
 
@@ -858,8 +857,8 @@ export class DockSnowballEngine {
       });
     }
 
-    // Fill the scoop's little carry load for the Snow Giant
-    this.carrySnow = Math.min(1.0, this.carrySnow + scooped * 0.042);
+    // Fill the scoop's carry load along the full end-to-end sweep
+    this.carrySnow = Math.min(1.0, this.carrySnow + scooped * 0.025);
 
     // Also slowly pack throwable snowballs in the hopper
     if (this.packedSnowballs < this.maxSnowballs) {
@@ -874,11 +873,11 @@ export class DockSnowballEngine {
 
   private tossLittleSnowToGiant() {
     if (this.carrySnow <= 0.01) return;
-    const amount = Math.min(this.carrySnow, 0.55);
+    const amount = Math.min(this.carrySnow, 0.85);
     this.carrySnow = Math.max(0, this.carrySnow - amount);
 
-    // Each little trip visibly adds ~6% to 8.5% of the Snow Giant!
-    const progressIncrement = 0.045 + amount * 0.075;
+    // Each end-to-end sweep visibly grows the Snow Giant!
+    const progressIncrement = 0.055 + amount * 0.085;
     const tip = this.getActiveGiantDepositPoint();
     const startX = this.vehicleX + 34;
     const startY = this.dockBounds.top - 16;
@@ -1044,28 +1043,6 @@ export class DockSnowballEngine {
     }
   }
 
-  private findNearestSnowDriftX(maxX: number): number | null {
-    const dockW = Math.max(1, this.dockBounds.right - this.dockBounds.left);
-    let bestScore = -999;
-    let bestX: number | null = null;
-
-    // Scan across the full-width Dock bins (excluding the giant's build pad on far right)
-    const limit = Math.max(1, this.driftBins.length - 6);
-    for (let i = 0; i < limit; i++) {
-      const h = this.driftBins[i];
-      if (h < 0.35) continue;
-      const binX = this.dockBounds.left + ((i + 0.5) / this.driftBins.length) * dockW;
-      const clampedX = Math.min(Math.max(binX, this.vehicleMinX), maxX);
-      const dist = Math.abs(clampedX - this.vehicleX);
-      const score = h * 1.2 - dist * 0.012;
-      if (score > bestScore) {
-        bestScore = score;
-        bestX = clampedX;
-      }
-    }
-    return bestX;
-  }
-
   private scoopSnowAt(plowX: number, dt: number): number {
     const dockW = Math.max(1, this.dockBounds.right - this.dockBounds.left);
     const centerBin = Math.floor(((plowX - this.dockBounds.left) / dockW) * this.driftBins.length);
@@ -1165,13 +1142,14 @@ export class DockSnowballEngine {
     this.bestStreak = Math.max(this.bestStreak, this.streak);
     this.spawnSplat({ x: t.x, y: t.y }, 24, true);
 
-    // Reward target hits with bonus snow dropping across the full Dock for the Snow Giant!
-    for (let i = 0; i < 8; i++) {
+    // Reward target hits with bonus snow dropping onto the measured Dock for the Snow Giant!
+    const dockW = Math.max(120, this.dockBounds.right - this.dockBounds.left);
+    for (let i = 0; i < 6; i++) {
       this.flakes.push({
-        x: Math.random() * this.width,
+        x: this.dockBounds.left + Math.random() * dockW,
         y: this.menuBarHeight + 10 + Math.random() * 80,
         vx: -14 + Math.random() * 28,
-        vy: 95 + Math.random() * 45,
+        vy: 90 + Math.random() * 45,
         radius: 2.8,
         opacity: 0.9,
         snowAmount: 3.0,
@@ -1465,16 +1443,17 @@ export class DockSnowballEngine {
 
   private drawCompletedGiants(ctx: CanvasRenderingContext2D) {
     for (const g of this.completedGiants) {
+      const offset = 56 + g.slotIndex * 76;
       const gx = g.side === 'left'
-        ? 58 + g.slotIndex * 78
-        : this.width - 210 - g.slotIndex * 78;
+        ? this.dockBounds.left - offset
+        : this.dockBounds.right + offset;
       if (gx < 36 || gx > this.width - 36) continue;
       const hopOffset = Math.sin(g.hopProgress * Math.PI) * 18;
       const swayAmp = this.weatherMode === 'blizzard' ? 0.055 : this.weatherMode === 'flurry' ? 0.032 : 0.02;
       const sway = Math.sin(g.swayPhase) * swayAmp + Math.max(0, this.currentWind / 3200);
 
       ctx.save();
-      ctx.translate(gx, this.dockBounds.top - hopOffset);
+      ctx.translate(gx, this.height - 6 - hopOffset);
       ctx.rotate(sway);
       ctx.scale(g.scale, g.scale);
       this.drawSnowGiantFigure(ctx, 1.0, g.hatColor, g.scarfColor, 1.0);

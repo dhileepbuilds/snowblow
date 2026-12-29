@@ -1,8 +1,24 @@
-# Snowball Game (macOS SwiftUI + AppKit)
+<div align="center">
 
-A compact, offline-only macOS 26+ snowball screen game that renders transparently directly on your Mac desktop screen (above your wallpaper & desktop icons, spanning the full width of the top edge of the Dock).
+  <img src="./assets/snowball-logo.jpg" alt="Snowball Game logo" width="120" />
 
-## Build & Run on macOS
+  <h1>Snowball Game (macOS)</h1>
+
+  <p>A compact, offline-only macOS 26+ desktop screen game framed strictly to your real Dock length.</p>
+
+  <p>
+    <img alt="Platform: macOS 26+" src="https://img.shields.io/badge/macOS-26%2B-0b1326?style=flat-square&logo=apple&logoColor=white" />
+    <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-f05138?style=flat-square&logo=swift&logoColor=white" />
+    <img alt="Offline Only" src="https://img.shields.io/badge/Privacy-100%25%20Offline-0f766e?style=flat-square" />
+  </p>
+
+</div>
+
+<p align="center">
+  <img src="./assets/snowball-banner.jpg" alt="Snowball Game showcase running on top of a macOS Dock" width="100%" />
+</p>
+
+## Build, Package & Run on macOS
 
 Requires **macOS 26.0+** with Xcode / Swift 6 command line tools installed.
 
@@ -14,18 +30,24 @@ swift test
 open dist/SnowballGame.app
 ```
 
-When launched, the app prints its computed screen metrics (`screen.frame`, `visibleFrame`, `dockInset`, `mode`, `clickThrough`, and `level`) to stdout so you can verify exact alignment above the Dock.
+Running `./build_app.sh` builds:
+- `dist/SnowballGame.app` (with `AppIcon.icns` generated from `assets/snowball-logo.jpg`)
+- `dist/SnowballGame-macOS.zip` (ready to upload to GitHub Releases for direct download)
+
+When launched, the app prints its computed screen and Dock metrics (`screen.frame`, `visibleFrame`, `dockInset`, `dockSpan`, measurement source `ax` / `window` / `defaults`, `mode`, `clickThrough`, and `level`) to stdout so you can verify exact alignment with your Dock.
 
 ## Controls & Menu Bar Extra
 
 A **snowflake icon** appears in the macOS menu bar with 1-click controls (works even when Click-Through is active or pinned to the desktop screen):
 
-- **Layer Mode (`L` / `Cmd+L`)**: Switches between **Desktop Screen** (default — sits directly on your Mac desktop behind regular apps with no floating window) and **Above Apps** (floats transparently over open apps).
-- **Click-Through (`P` / `Cmd+P`)**: Lets clicks pass straight through the snow to Finder, desktop icons, and apps underneath.
-- **Drag / Click**: Pull back and release to throw a snowball along the dotted wind-adjusted arc.
-- **Arrow Keys (`←/→` or `A/D`)**: Drive the snowcat vehicle across the full Dock edge.
-- **Up / Down (`↑/↓` or `W/S`)**: Adjust launch angle; **Space / Return** throws.
-- **Vehicle Skin (`V`)**: Cycles Alpine Rescue, Arctic Patrol, Forest Ranger, and Midnight Stealth.
-- **Blizzard (`B` / `Cmd+B`)**: Toggles dynamic snowfall and sweeping crosswind.
-- **Snow Giants Gallery (`G` / `Cmd+G`)**: Opens a floating gallery window with stats, badges, and local `UserDefaults` history.
-- **Reset (`R` / `Cmd+R`)**: Resets score and lays fresh snow across the full Dock.
+| Action | Shortcut |
+| --- | --- |
+| Layer Mode (**Desktop Screen** / **Above Apps**) | **L** (`⌘L`) |
+| Click-Through desktop | **P** (`⌘P`) |
+| Snow Giants Gallery | **G** (`⌘G`) |
+| Toggle Blizzard | **B** (`⌘B`) |
+| Cycle Vehicle Skin (4 skins) | **V** |
+| Throw snowball / aim arc | **Click** or **Drag** |
+| Drive snowcat along measured Dock | **← / →** or **A / D** |
+| Adjust launch angle & throw | **↑ / ↓** (`W / S`) + **Space / Return** |
+| Reset score & snow | **R** (`⌘R`) |

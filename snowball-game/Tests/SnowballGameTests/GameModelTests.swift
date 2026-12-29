@@ -4,12 +4,16 @@ import XCTest
 
 final class GameModelTests: XCTestCase {
     @MainActor
-    func testSnowExtendsAcrossFullScreenWidth() {
+    func testSnowAndVehicleStayWithinMeasuredDockBounds() {
         let model = GameModel(autoStartTimer: false)
         model.updateCanvasSize(CGSize(width: 1512, height: 900))
-        XCTAssertEqual(model.dockLeft, 0)
-        XCTAssertEqual(model.dockRight, 1512)
-        XCTAssertEqual(model.dockSpanWidth, 1512)
+        model.updateDockBounds(left: 466, right: 1046)
+        XCTAssertEqual(model.dockLeft, 466)
+        XCTAssertEqual(model.dockRight, 1046)
+        XCTAssertEqual(model.dockSpanWidth, 580)
+        XCTAssertGreaterThanOrEqual(model.vehicleX, model.vehicleMinX)
+        XCTAssertLessThanOrEqual(model.vehicleX, model.vehicleMaxX)
+        XCTAssertLessThanOrEqual(model.giantBuildX, model.dockRight)
     }
 
     @MainActor
@@ -35,15 +39,22 @@ final class GameModelTests: XCTestCase {
     func testVehicleScoopsAndBuildsSnowGiantIncrementally() {
         let model = GameModel(autoStartTimer: false)
         model.updateCanvasSize(CGSize(width: 1280, height: 720))
+        model.updateDockBounds(left: 340, right: 940)
         let initialProgress = model.giantProgress
+        var minSeenX = model.vehicleX
+        var maxSeenX = model.vehicleX
 
-        for _ in 0..<240 {
+        for _ in 0..<420 {
             model.step(dt: 1.0 / 60.0)
+            minSeenX = min(minSeenX, model.vehicleX)
+            maxSeenX = max(maxSeenX, model.vehicleX)
         }
 
+        XCTAssertLessThanOrEqual(minSeenX, model.vehicleMinX + 8)
+        XCTAssertGreaterThanOrEqual(maxSeenX, model.vehicleMaxX - 8)
         XCTAssertTrue(
             model.giantProgress > initialProgress || model.giantsBuilt > 0,
-            "Vehicle should collect snow across the Dock and deliver little loads to grow the Snow Giant."
+            "Vehicle should sweep end-to-end across the Dock and deliver loads to grow the Snow Giant."
         )
     }
 

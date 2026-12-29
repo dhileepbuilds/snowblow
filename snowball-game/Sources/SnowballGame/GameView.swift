@@ -181,15 +181,15 @@ struct GameView: View {
         }
     }
 
-    // MARK: - Full-Width Dock Snow Drifts
+    // MARK: - Measured-Width Dock Snow Drifts
 
     private func drawDockSnowDrifts(in context: inout GraphicsContext) {
         let bins = model.driftBins
         guard bins.count > 1 else { return }
-        let left = model.dockLeft
-        let right = model.dockRight
+        let left = model.dockLeft + 4
+        let right = model.dockRight - 4
         let top = model.dockTopY
-        let width = model.dockSpanWidth
+        let width = max(1, right - left)
 
         var path = Path()
         path.move(to: CGPoint(x: left, y: top + 2))
@@ -197,7 +197,7 @@ struct GameView: View {
             let px = left + ((CGFloat(i) + 0.5) / CGFloat(bins.count)) * width
             let py = top - bins[i]
             if i == 0 {
-                path.addLine(to: CGPoint(x: left, y: top - bins[0] * 0.8))
+                path.addLine(to: CGPoint(x: left, y: top - bins[0] * 0.55))
             } else {
                 let prevX = left + ((CGFloat(i) - 0.5) / CGFloat(bins.count)) * width
                 let prevY = top - bins[i - 1]
@@ -207,7 +207,7 @@ struct GameView: View {
                 )
             }
         }
-        path.addLine(to: CGPoint(x: right, y: top - (bins.last ?? 4) * 0.8))
+        path.addLine(to: CGPoint(x: right, y: top - (bins.last ?? 3) * 0.55))
         path.addLine(to: CGPoint(x: right, y: top + 2))
         path.closeSubpath()
 
@@ -228,9 +228,10 @@ struct GameView: View {
 
     private func drawCompletedGiants(in context: inout GraphicsContext) {
         for g in model.completedGiants {
+            let offset = 56 + CGFloat(g.slotIndex) * 76
             let gx = g.isLeftSide
-                ? (58 + CGFloat(g.slotIndex) * 78)
-                : (model.canvasSize.width - 210 - CGFloat(g.slotIndex) * 78)
+                ? (model.dockLeft - offset)
+                : (model.dockRight + offset)
             guard gx >= 36 && gx <= model.canvasSize.width - 36 else { continue }
             let hop = sin(g.hopProgress * .pi) * 18
             let swayAmp: Double = model.weatherMode == .blizzard ? 0.055 : (model.weatherMode == .flurry ? 0.032 : 0.02)

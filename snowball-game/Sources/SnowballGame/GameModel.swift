@@ -207,10 +207,10 @@ final class GameModel: ObservableObject {
     static let bounceRestitution: CGFloat = 0.44
     static let bounceFriction: CGFloat = 0.68
     static let maxPackedSnowballs = 6
-    static let driftBinsCount = 72 // Spans the full width of the Dock / screen bottom edge
+    static let driftBinsCount = 36 // Spans strictly the measured Dock length
     static let maxDriftHeight: CGFloat = 22.0
     static let vehicleWidth: CGFloat = 88.0
-    static let vehicleSpeed: CGFloat = 195.0
+    static let vehicleSpeed: CGFloat = 175.0
 
     private static let galleryDefaultsKey = "snowball_giant_gallery_v1"
     private static let skinDefaultsKey = "snowball_vehicle_skin_v1"
@@ -222,6 +222,8 @@ final class GameModel: ObservableObject {
     ]
 
     @Published var canvasSize: CGSize = CGSize(width: 1280, height: 720)
+    @Published var dockLeft: CGFloat = 320
+    @Published var dockRight: CGFloat = 960
     @Published var driftBins: [CGFloat] = []
     @Published var vehicleX: CGFloat = 640
     @Published var vehicleFacing: CGFloat = 1
@@ -267,7 +269,7 @@ final class GameModel: ObservableObject {
     @Published var hitsCount: Int = 0
     @Published var streak: Int = 0
     @Published var bestStreak: Int = 0
-    @Published var lastEventText: String = "Snow spans the full Dock edge • Vehicle scoops it into Snow Giants"
+    @Published var lastEventText: String = "Vehicle and snow framed to the measured Dock length"
 
     private var vehicleVx: CGFloat = 0
     private var moveInput: CGFloat = 0
@@ -276,15 +278,12 @@ final class GameModel: ObservableObject {
     private var timer: Timer?
     private var lastTick: TimeInterval = 0
 
-    // Full-width snowbank across the entire bottom Dock horizon
-    var dockLeft: CGFloat { 0 }
-    var dockRight: CGFloat { canvasSize.width }
-    var dockSpanWidth: CGFloat { max(1, canvasSize.width) }
+    var dockSpanWidth: CGFloat { max(120, dockRight - dockLeft) }
     var dockTopY: CGFloat { canvasSize.height }
 
-    // Snow Giant build pad sits comfortably on the right side of the full Dock edge
+    // Snow Giant build pad sits at the right end of the measured Dock edge
     var giantBuildX: CGFloat {
-        max(140, canvasSize.width - 110)
+        max(dockLeft + 96, dockRight - 38)
     }
 
     var giantStageLabel: String {
@@ -293,17 +292,17 @@ final class GameModel: ObservableObject {
         return "Head"
     }
 
-    var vehicleMinX: CGFloat { Self.vehicleWidth / 2 + 8 }
-    var vehicleMaxX: CGFloat { max(vehicleMinX, giantBuildX - 72) }
+    var vehicleMinX: CGFloat { dockLeft + Self.vehicleWidth / 2 - 4 }
+    var vehicleMaxX: CGFloat { max(vehicleMinX, giantBuildX - 68) }
     var launcherOrigin: CGPoint { CGPoint(x: vehicleX, y: dockTopY - 42) }
 
     init(autoStartTimer: Bool = true) {
         loadSavedState()
         resetDrifts(seeded: true)
-        seedFlakes(count: 84)
+        seedFlakes(count: 68)
         seedWindRibbons()
         spawnInitialTargets()
-        vehicleX = max(vehicleMinX, canvasSize.width * 0.35)
+        vehicleX = (vehicleMinX + vehicleMaxX) / 2
         if autoStartTimer {
             startLoop()
         }
@@ -398,11 +397,19 @@ final class GameModel: ObservableObject {
     func updateCanvasSize(_ newSize: CGSize) {
         guard newSize.width > 200, newSize.height > 180 else { return }
         canvasSize = newSize
-        vehicleX = min(max(vehicleX, vehicleMinX), vehicleMaxX)
+        updateDockBounds(left: dockLeft, right: dockRight)
         for idx in targets.indices {
             targets[idx].center.x = min(max(targets[idx].center.x, 80), newSize.width - 120)
             targets[idx].center.y = min(max(targets[idx].center.y, 70), max(120, newSize.height - 170))
         }
+    }
+
+    func updateDockBounds(left: CGFloat, right: CGFloat) {
+        let clampedLeft = max(0, min(left, max(0, canvasSize.width - 120)))
+        let clampedRight = max(clampedLeft + 120, min(right, canvasSize.width))
+        dockLeft = clampedLeft
+        dockRight = clampedRight
+        vehicleX = min(max(vehicleX, vehicleMinX), vehicleMaxX)
     }
 
     func setMoveInput(_ direction: CGFloat) {
@@ -412,7 +419,7 @@ final class GameModel: ObservableObject {
     func toggleAutoDrive() {
         autoDrive.toggle()
         lastEventText = autoDrive
-            ? "Auto-scoop enabled • Vehicle sweeps the full Dock"
+            ? "Auto-scoop enabled • Vehicle sweeps the Dock length"
             : "Manual drive • Use ←/→ or A/D to scoop and deliver snow"
     }
 
@@ -441,20 +448,20 @@ final class GameModel: ObservableObject {
     }
 
     func dropSnowBurst() {
-        for _ in 0..<72 {
+        for _ in 0..<54 {
             flakes.append(
                 FallingFlake(
-                    x: CGFloat.random(in: 0...dockSpanWidth),
-                    y: CGFloat.random(in: 0...180),
-                    vx: CGFloat.random(in: -18...18),
-                    vy: CGFloat.random(in: 78...150),
-                    radius: CGFloat.random(in: 2.0...4.6),
+                    x: CGFloat.random(in: dockLeft...dockRight),
+                    y: CGFloat.random(in: 0...160),
+                    vx: CGFloat.random(in: -16...16),
+                    vy: CGFloat.random(in: 74...142),
+                    radius: CGFloat.random(in: 2.0...4.5),
                     opacity: Double.random(in: 0.7...0.95),
-                    snowAmount: 3.1
+                    snowAmount: 3.0
                 )
             )
         }
-        lastEventText = "Fresh snowfall sweeping across the entire Dock!"
+        lastEventText = "Fresh snowfall dropping onto the Dock!"
     }
 
     func resetGame() {
@@ -477,8 +484,8 @@ final class GameModel: ObservableObject {
         vehicleTask = .scooping
         resetDrifts(seeded: true)
         spawnInitialTargets()
-        vehicleX = max(vehicleMinX, canvasSize.width * 0.35)
-        lastEventText = "Fresh snow across the full Dock • Building Snow Giant #\(giantsBuilt + 1)"
+        vehicleX = (vehicleMinX + vehicleMaxX) / 2
+        lastEventText = "Fresh snow laid across the Dock • Building Snow Giant #\(giantsBuilt + 1)"
     }
 
     func clearGallery() {
@@ -628,27 +635,29 @@ final class GameModel: ObservableObject {
             return
         }
 
-        let totalSnow = driftBins.dropLast(5).reduce(0, +)
+        // Full end-to-end Dock sweep while auto-scoop is enabled:
+        // .scooping travels all the way to the left edge, .delivering sweeps all the way back to the giant.
         if vehicleTask == .scooping {
-            if carrySnow >= 0.48 || (totalSnow < 2.0 && carrySnow > 0.04) {
+            let diff = minX - vehicleX
+            if abs(diff) <= 6 {
                 vehicleTask = .delivering
-            } else if let targetX = findNearestSnowDriftX(maxX: dropOffX) {
-                let diff = targetX - vehicleX
-                targetDir = abs(diff) > 6 ? (diff > 0 ? 1 : -1) : 0
-            } else if carrySnow > 0.04 {
-                vehicleTask = .delivering
+                targetDir = 1
+            } else {
+                targetDir = -1
             }
         }
 
         if vehicleTask == .delivering {
             let diff = dropOffX - vehicleX
-            if abs(diff) <= 10 {
-                tossLittleSnowToGiant()
+            if abs(diff) <= 6 {
+                if carrySnow > 0.01 {
+                    tossLittleSnowToGiant()
+                }
                 vehicleTask = .depositing
                 depositCooldown = 0.28
                 targetDir = 0
             } else {
-                targetDir = diff > 0 ? 1 : -1
+                targetDir = 1
             }
         }
 
@@ -679,7 +688,7 @@ final class GameModel: ObservableObject {
                 )
             )
         }
-        carrySnow = min(1.0, carrySnow + scooped * 0.042)
+        carrySnow = min(1.0, carrySnow + scooped * 0.025)
         if packedSnowballs < Self.maxPackedSnowballs {
             scoopProgress += scooped * 0.024
             if scoopProgress >= 1 {
@@ -691,9 +700,9 @@ final class GameModel: ObservableObject {
 
     private func tossLittleSnowToGiant() {
         guard carrySnow > 0.01 else { return }
-        let amount = min(carrySnow, 0.55)
+        let amount = min(carrySnow, 0.85)
         carrySnow = max(0, carrySnow - amount)
-        let increment = 0.045 + amount * 0.075
+        let increment = 0.055 + amount * 0.085
         let start = CGPoint(x: vehicleX + 34, y: dockTopY - 16)
         let tip = activeGiantDepositPoint()
         deliveryClods.append(
@@ -827,32 +836,18 @@ final class GameModel: ObservableObject {
         return total
     }
 
-    private func findNearestSnowDriftX(maxX: CGFloat) -> CGFloat? {
-        var bestScore: CGFloat = -999
-        var bestX: CGFloat?
-        let limit = max(1, driftBins.count - 6)
-        for i in 0..<limit where driftBins[i] >= 0.35 {
-            let binX = dockLeft + ((CGFloat(i) + 0.5) / CGFloat(driftBins.count)) * dockSpanWidth
-            let clamped = min(max(binX, vehicleMinX), maxX)
-            let score = driftBins[i] * 1.2 - abs(clamped - vehicleX) * 0.012
-            if score > bestScore {
-                bestScore = score
-                bestX = clamped
-            }
-        }
-        return bestX
-    }
-
     private func updateFallingSnow(dt: CGFloat) {
         var surviving: [FallingFlake] = []
         let boost: CGFloat = weatherMode == .blizzard ? 1.85 : (weatherMode == .flurry ? 1.28 : 1.0)
         for var f in flakes {
             f.x += (f.vx + currentWind * (0.7 + f.radius * 0.14) + sin(f.y * 0.025) * 8) * dt
             f.y += f.vy * boost * dt
-            let idx = binIndex(forX: f.x)
-            if f.y >= dockTopY - driftBins[idx] {
-                addSnow(atX: f.x, amount: f.snowAmount * (weatherMode == .blizzard ? 1.25 : 1.0))
-                continue
+            if f.x >= dockLeft && f.x <= dockRight {
+                let idx = binIndex(forX: f.x)
+                if f.y >= dockTopY - driftBins[idx] {
+                    addSnow(atX: f.x, amount: f.snowAmount * (weatherMode == .blizzard ? 1.2 : 1.0))
+                    continue
+                }
             }
             if f.y > canvasSize.height + 10 { continue }
             if f.x < -16 { f.x = canvasSize.width + 10 }
@@ -891,17 +886,20 @@ final class GameModel: ObservableObject {
                 p.velocity.dx = abs(p.velocity.dx) * 0.55
             }
 
+            let overDock = p.position.x >= dockLeft - 4 && p.position.x <= dockRight + 4
             let floorY = dockTopY - r
             if p.position.y >= floorY {
                 p.position.y = floorY
-                if p.bounces < 1 && abs(p.velocity.dy) > 150 {
+                if overDock && p.bounces < 1 && abs(p.velocity.dy) > 150 {
                     p.bounces += 1
                     p.velocity.dy = -abs(p.velocity.dy) * Self.bounceRestitution
                     p.velocity.dx *= Self.bounceFriction
                     surviving.append(p)
                 } else {
                     spawnSplat(at: CGPoint(x: p.position.x, y: dockTopY), count: 14, accent: false)
-                    addSnow(atX: p.position.x, amount: 4.5)
+                    if overDock {
+                        addSnow(atX: p.position.x, amount: 4.5)
+                    }
                     streak = 0
                 }
                 continue
@@ -920,8 +918,8 @@ final class GameModel: ObservableObject {
         bestStreak = max(bestStreak, streak)
         let c = targets[index].center
         spawnSplat(at: c, count: 24, accent: true)
-        for _ in 0..<8 {
-            flakes.append(FallingFlake(x: CGFloat.random(in: 0...dockSpanWidth), y: CGFloat.random(in: 10...90), vx: 0, vy: 115, radius: 2.8, opacity: 0.9, snowAmount: 3.0))
+        for _ in 0..<6 {
+            flakes.append(FallingFlake(x: CGFloat.random(in: dockLeft...dockRight), y: CGFloat.random(in: 10...90), vx: 0, vy: 115, radius: 2.8, opacity: 0.9, snowAmount: 3.0))
         }
         popups.append(FloatingScorePopup(position: CGPoint(x: c.x, y: c.y - 26), text: streak > 1 ? "+1 (\(streak)x)" : "+1", alpha: 1, life: 0))
     }
@@ -973,16 +971,20 @@ final class GameModel: ObservableObject {
     private func resetDrifts(seeded: Bool) {
         driftBins = (0..<Self.driftBinsCount).map { i in
             guard seeded else { return 0 }
-            if i > Self.driftBinsCount - 6 { return 3.5 }
-            return max(6, min(17, 11.5 + sin((CGFloat(i) / CGFloat(Self.driftBinsCount)) * .pi * 5.0) * 4.0))
+            if i > Self.driftBinsCount - 4 { return 3.0 }
+            return max(5.5, min(16.5, 11.0 + sin((CGFloat(i) / CGFloat(Self.driftBinsCount)) * .pi * 2.8) * 3.8))
         }
     }
 
     private func seedFlakes(count: Int) {
         for _ in 0..<count {
+            let overDock = Double.random(in: 0...1) < 0.72
+            let x = overDock
+                ? CGFloat.random(in: dockLeft...dockRight)
+                : CGFloat.random(in: 0...max(1, canvasSize.width))
             flakes.append(
                 FallingFlake(
-                    x: CGFloat.random(in: 0...dockSpanWidth),
+                    x: x,
                     y: count > 5 ? CGFloat.random(in: 0...dockTopY) : -8,
                     vx: CGFloat.random(in: -12...12),
                     vy: CGFloat.random(in: 38...88),

@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Combine
 import SwiftUI
 
@@ -10,6 +11,139 @@ struct ScreenOverlayLayout {
         // Spans the entire visible desktop above the Dock from left edge to right edge.
         let clearance = visibleFrame.minY - screenFrame.minY
         return ScreenOverlayLayout(frame: visibleFrame, dockTopClearance: clearance)
+    }
+}
+
+struct MeasuredDockSpan {
+    let left: CGFloat
+    let right: CGFloat
+    let source: String
+
+    var width: CGFloat { max(0, right - left) }
+}
+
+@MainActor
+enum DockFrameMeasurer {
+    static func measure(screenFrame: NSRect, visibleFrame: NSRect) -> MeasuredDockSpan {
+        if let axSpan = measureViaAccessibility(visibleFrame: visibleFrame) {
+            return axSpan
+        }
+        if let winSpan = measureViaWindowList(screenFrame: screenFrame, visibleFrame: visibleFrame) {
+            return winSpan
+        }
+        return estimateViaDockDefaults(visibleFrame: visibleFrame)
+    }
+
+    private static func measureViaAccessibility(visibleFrame: NSRect) -> MeasuredDockSpan? {
+        guard let dockApp = NSWorkspace.shared.runningApplications.first(where: {
+            $0.bundleIdentifier == "com.apple.dock"
+        }) else {
+            return nil
+        }
+
+        let dockElement = AXUIElementCreateApplication(dockApp.processIdentifier)
+        var childrenRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(dockElement, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+              let children = childrenRef as? [AXUIElement] else {
+            return nil
+        }
+
+        for child in children {
+            var roleRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(child, kAXRoleAttribute as CFString, &roleRef) == .success,
+                  let role = roleRef as? String,
+                  role == kAXListRole else {
+                continue
+            }
+
+            guard let pos = copyCGPoint(from: child, attribute: kAXPositionAttribute as CFString),
+                  let size = copyCGSize(from: child, attribute: kAXSizeAttribute as CFString),
+                  size.width > 120,
+                  size.width <= visibleFrame.width else {
+                continue
+            }
+
+            let localLeft = max(0, pos.x - visibleFrame.minX)
+            let localRight = min(visibleFrame.width, localLeft + size.width)
+            if localRight - localLeft > 120 {
+                return MeasuredDockSpan(left: localLeft, right: localRight, source: "ax")
+            }
+        }
+        return nil
+    }
+
+    private static func measureViaWindowList(screenFrame: NSRect, visibleFrame: NSRect) -> MeasuredDockSpan? {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let windowList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+            return nil
+        }
+
+        for entry in windowList {
+            guard let owner = entry[kCGWindowOwnerName as String] as? String,
+                  owner == "Dock",
+                  let layer = entry[kCGWindowLayer as String] as? Int,
+                  layer >= 20,
+                  let bounds = entry[kCGWindowBounds as String] as? [String: Any],
+                  let x = bounds["X"] as? CGFloat,
+                  let width = bounds["Width"] as? CGFloat,
+                  let height = bounds["Height"] as? CGFloat else {
+                continue
+            }
+
+            // Skip full-screen invisible Dock container windows; accept only the real Dock pill width.
+            guard height > 24, height < 220, width > 120, width < screenFrame.width - 12 else {
+                continue
+            }
+
+            let localLeft = max(0, x - visibleFrame.minX)
+            let localRight = min(visibleFrame.width, localLeft + width)
+            if localRight - localLeft > 120 {
+                return MeasuredDockSpan(left: localLeft, right: localRight, source: "window")
+            }
+        }
+        return nil
+    }
+
+    private static func estimateViaDockDefaults(visibleFrame: NSRect) -> MeasuredDockSpan {
+        let defaults = UserDefaults(suiteName: "com.apple.dock")
+        let configuredTile = defaults?.double(forKey: "tilesize") ?? 0
+        let tileSize = CGFloat(configuredTile > 16 ? configuredTile : 54.0)
+        let persistentApps = (defaults?.array(forKey: "persistent-apps") ?? []).count
+        let persistentOthers = (defaults?.array(forKey: "persistent-others") ?? []).count
+        let showRecents = defaults?.object(forKey: "show-recents") as? Bool ?? true
+        let recentsAllowance = showRecents ? 3 : 0
+
+        // Finder + persistent apps + recents + folders/stacks + Trash
+        let totalItems = max(6, 2 + persistentApps + persistentOthers + recentsAllowance)
+        let itemStep = tileSize + 8.0
+        let estimatedWidth = min(
+            visibleFrame.width - 36,
+            max(280, CGFloat(totalItems) * itemStep + 34)
+        )
+        let left = (visibleFrame.width - estimatedWidth) / 2
+        return MeasuredDockSpan(left: left, right: left + estimatedWidth, source: "defaults")
+    }
+
+    private static func copyCGPoint(from element: AXUIElement, attribute: CFString) -> CGPoint? {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute, &ref) == .success,
+              let value = ref,
+              CFGetTypeID(value) == AXValueGetTypeID() else {
+            return nil
+        }
+        var point = CGPoint.zero
+        return AXValueGetValue(value as! AXValue, .cgPoint, &point) ? point : nil
+    }
+
+    private static func copyCGSize(from element: AXUIElement, attribute: CFString) -> CGSize? {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute, &ref) == .success,
+              let value = ref,
+              CFGetTypeID(value) == AXValueGetTypeID() else {
+            return nil
+        }
+        var size = CGSize.zero
+        return AXValueGetValue(value as! AXValue, .cgSize, &size) ? size : nil
     }
 }
 
@@ -84,6 +218,7 @@ final class FloatingWindowController: NSWindowController, NSWindowDelegate {
     private var keyMonitor: Any?
     private var keyUpMonitor: Any?
     private var screenObserver: NSObjectProtocol?
+    private var dockPollTimer: Timer?
     private var cancellables: Set<AnyCancellable> = []
     private var galleryWindow: NSWindow?
 
@@ -133,6 +268,7 @@ final class FloatingWindowController: NSWindowController, NSWindowDelegate {
         installObservers()
         installKeyboardMonitors()
         installScreenChangeObserver()
+        installDockPollTimer()
     }
 
     @available(*, unavailable)
@@ -151,6 +287,8 @@ final class FloatingWindowController: NSWindowController, NSWindowDelegate {
 
     func teardown() {
         cancellables.removeAll()
+        dockPollTimer?.invalidate()
+        dockPollTimer = nil
         galleryWindow?.close()
         galleryWindow = nil
 
@@ -202,18 +340,40 @@ final class FloatingWindowController: NSWindowController, NSWindowDelegate {
         window.setFrame(layout.frame, display: true, animate: false)
         applyOverlaySettings()
         gameModel.updateCanvasSize(layout.frame.size)
+        let dockSpan = refreshDockBounds(screenFrame: screen.frame, visibleFrame: screen.visibleFrame)
 
         print(
             String(
-                format: "[SnowballScreenGame] screen.frame=%@ visibleFrame=%@ dockInset=%.1fpt mode=%@ clickThrough=%d level=%ld",
+                format: "[SnowballScreenGame] screen.frame=%@ visibleFrame=%@ dockInset=%.1fpt dockSpan=%.0f..%.0f(%.0fpt,%@) mode=%@ clickThrough=%d level=%ld",
                 NSStringFromRect(screen.frame),
                 NSStringFromRect(screen.visibleFrame),
                 layout.dockTopClearance,
+                dockSpan.left,
+                dockSpan.right,
+                dockSpan.width,
+                dockSpan.source,
                 gameModel.overlayLayerMode.rawValue,
                 gameModel.clickThrough ? 1 : 0,
                 window.level.rawValue
             )
         )
+    }
+
+    @discardableResult
+    private func refreshDockBounds(screenFrame: NSRect, visibleFrame: NSRect) -> MeasuredDockSpan {
+        let span = DockFrameMeasurer.measure(screenFrame: screenFrame, visibleFrame: visibleFrame)
+        gameModel.updateDockBounds(left: span.left, right: span.right)
+        return span
+    }
+
+    private func installDockPollTimer() {
+        dockPollTimer?.invalidate()
+        dockPollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+                self.refreshDockBounds(screenFrame: screen.frame, visibleFrame: screen.visibleFrame)
+            }
+        }
     }
 
     func showAndFocus() {
