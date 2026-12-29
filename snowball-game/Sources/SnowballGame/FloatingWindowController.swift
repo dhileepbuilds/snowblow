@@ -99,47 +99,52 @@ final class FloatingWindowController: NSWindowController, NSWindowDelegate {
 
     private func installKeyboardMonitors() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            MainActor.assumeIsolated {
-                guard let self else { return event }
-                switch event.keyCode {
+            let keyCode = event.keyCode
+            let hasModifiers = !event.modifierFlags.intersection([.command, .option, .control]).isEmpty
+            let handled = MainActor.assumeIsolated {
+                guard let self else { return false }
+                switch keyCode {
                 case 123, 0: // Left Arrow / A: drive vehicle left along Dock
                     self.gameModel.setMoveInput(-1)
-                    return nil
+                    return true
                 case 124, 2: // Right Arrow / D: drive vehicle right along Dock
                     self.gameModel.setMoveInput(1)
-                    return nil
+                    return true
                 case 126, 13: // Up Arrow / W: raise launch angle
                     self.gameModel.adjustAimAngle(by: 0.06)
-                    return nil
+                    return true
                 case 125, 1: // Down Arrow / S: lower launch angle
                     self.gameModel.adjustAimAngle(by: -0.06)
-                    return nil
+                    return true
                 case 49, 36: // Space / Return: throw snowball
                     self.gameModel.throwFromKeyboard()
-                    return nil
+                    return true
                 case 15: // R: reset game & drifts
-                    if event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
+                    if !hasModifiers {
                         self.gameModel.resetGame()
-                        return nil
+                        return true
                     }
-                    return event
+                    return false
                 default:
-                    return event
+                    return false
                 }
             }
+            return handled ? nil : event
         }
 
         keyUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] event in
-            MainActor.assumeIsolated {
-                guard let self else { return event }
-                switch event.keyCode {
+            let keyCode = event.keyCode
+            let handled = MainActor.assumeIsolated {
+                guard let self else { return false }
+                switch keyCode {
                 case 123, 0, 124, 2:
                     self.gameModel.setMoveInput(0)
-                    return nil
+                    return true
                 default:
-                    return event
+                    return false
                 }
             }
+            return handled ? nil : event
         }
     }
 
